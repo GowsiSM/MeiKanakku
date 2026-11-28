@@ -4,6 +4,8 @@ A voice-first mathematical reasoning verifier for Indian classrooms. Students sp
 
 **Listen → Understand → Confirm → Verify → Learn.**
 
+License: [MIT](LICENSE).
+
 - Design decision: [docs/DESIGN_DECISION.md](docs/DESIGN_DECISION.md) (Listening Studio + Voice Journey for students, Reasoning Canvas for teachers)
 - Design system: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)

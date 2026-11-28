@@ -49,7 +49,7 @@
 1. Collect a speaker-diverse, explicitly consented audio dataset; run Whisper, IndicConformer and Vosk; publish WER and parse accuracy per language and condition.
 2. Measure low-end Android performance, test NVDA/VoiceOver/TalkBack with users, and document results; run Lighthouse and 175% Tamil/Devanagari checks.
 3. Select and integrate a teacher/student identity provider, class rosters, logout cleanup and legally reviewed child-data governance before classroom deployment.
-4. Decide on a license and complete repository metadata/release housekeeping.
+4. Complete repository metadata/release housekeeping when GitHub write access is available.
 5. Validate streaming/VAD and offline ASR/TTS only for a defined deployment and offline subset.
 6. Expand the tested parser/verifier grammar for fractions, inequalities and simultaneous equations.
 
