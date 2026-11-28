@@ -12,6 +12,7 @@ const S = {
   navHome: { en: "Home", ta: "முகப்பு", hi: "होम" },
   navWork: { en: "My work", ta: "என் பணி", hi: "मेरा काम" },
   navSettings: { en: "Settings", ta: "அமைப்புகள்", hi: "सेटिंग्स" },
+  navDataset: { en: "Recorder", ta: "பதிவி", hi: "रिकॉर्डर" },
   navTeacher: { en: "Teacher", ta: "ஆசிரியர்", hi: "शिक्षक" },
   navProfile: { en: "Profile", ta: "சுயவிவரம்", hi: "प्रोफ़ाइल" },
   greeting: { en: "Hello", ta: "வணக்கம்", hi: "नमस्ते" },

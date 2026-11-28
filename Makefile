@@ -1,4 +1,4 @@
-.PHONY: install dev-backend dev-frontend test docker docker-build docker-up docker-down docker-logs docker-ps
+.PHONY: install dev-backend dev-frontend test demo docker docker-build docker-up docker-down docker-logs docker-ps
 
 install:
 	cd backend && pip install -r requirements-dev.txt
@@ -12,7 +12,10 @@ dev-frontend:
 
 test:
 	cd backend && python -m pytest -q
-	cd frontend && npm run typecheck
+	cd frontend && npm test && npm run typecheck && npm run test:e2e
+
+demo:
+	python scripts/demo.py
 
 docker:
 	docker compose up --build

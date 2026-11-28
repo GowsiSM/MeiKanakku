@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -37,6 +39,7 @@ def _step_out(r: dict) -> dict:
         "verification": r["verification"], "error_category": r["error_category"], "hint": r["hint"],
         "evidence": _loads(r["evidence_json"]), "in_chain": bool(r["in_chain"]),
         "replaces_id": r["replaces_id"], "created_at": r["created_at"], "confirmed_at": r["confirmed_at"],
+        "justification_transcript": r["justification_transcript"],
     }
 
 
@@ -117,9 +120,14 @@ def create_session(student_name: str, language: str, problem_id: str | None,
         if not selected_problem:
             raise WorkflowError("unknown problem", 404)
     sid = uuid.uuid4().hex[:12]
+    verification_token = secrets.token_urlsafe(32)
+    verification_token_hash = hashlib.sha256(verification_token.encode("ascii")).hexdigest()
     t = now()
-    db.execute("INSERT INTO sessions(id,student_name,language,created_at,updated_at) VALUES (?,?,?,?,?)",
-               (sid, student_name.strip() or "Student", language, t, t))
+    db.execute(
+        """INSERT INTO sessions(id,student_name,language,created_at,updated_at,verification_token_hash)
+           VALUES (?,?,?,?,?,?)""",
+        (sid, student_name.strip() or "Student", language, t, t, verification_token_hash),
+    )
     out: dict[str, Any] = {}
     if practice_parse:
         res = practice_parse
@@ -144,6 +152,7 @@ def create_session(student_name: str, language: str, problem_id: str | None,
             res.expression_display or prob["expression"], language))
     st = session_state(sid)
     st["say"] = out.get("spoken")
+    st["verification_token"] = verification_token
     return st
 
 
@@ -365,3 +374,35 @@ def submit_session(sid: str) -> dict:
         (now(), integrity["head"], integrity["signature"], sid),
     )
     return session_state(sid)
+
+
+def justify_step(sid: str, text: str) -> dict:
+    session = get_session(sid)
+    if session["status"] == "submitted":
+        raise WorkflowError("session already submitted", 409)
+    steps = chain(sid)
+    if len(steps) < 2 or steps[-1]["verification"] != "verified":
+        raise WorkflowError("there is no verified reasoning step to justify", 409)
+    normalized = " ".join((text or "").casefold().split())
+    negated = any(word in normalized.split() for word in ("not", "never", "no", "இல்லை", "नहीं"))
+    positive = not negated and (
+        "both sides" in normalized or "each side" in normalized or "same to both" in normalized
+        or ("left" in normalized and "right" in normalized and ("same" in normalized or "equal" in normalized))
+        or "keep them balanced" in normalized
+        or ("பக்கம்" in normalized and "சமம்" in normalized)
+        or ("புறம்" in normalized and "சமம்" in normalized)
+        or ("pakkam" in normalized and "samam" in normalized)
+        or ("இருபுறம்" in normalized and "சமம்" in normalized)
+        or ("दोनों" in normalized and "बराबर" in normalized)
+        or "दोनों तरफ" in normalized
+    )
+    if not positive:
+        return {
+            "accepted": False,
+            "message": "Try explaining that the same operation must be applied to both sides to keep them equal.",
+        }
+    db.execute(
+        "UPDATE steps SET justification_transcript=? WHERE id=?",
+        (text.strip(), steps[-1]["id"]),
+    )
+    return {"accepted": True, "message": "Good explanation: the same operation keeps both sides equal."}

@@ -16,15 +16,23 @@ export interface Step {
   operation: { op: string; operand_display: string } | null; parse: ParseInfo | null;
   verification: Verification; error_category: string | null; hint: string | null;
   evidence: Record<string, unknown> | null; in_chain: boolean; replaces_id: number | null;
+  justification_transcript?: string | null;
 }
 export interface SessionState {
   session: { id: string; student_name: string; language: Lang; status: string; created_at: string };
   phase: Phase; problem: Step | null; pending: Step | null; steps: Step[]; chain: Step[]; solved: boolean;
   say?: string; needs_attention?: boolean; unrecognised?: boolean; unclear_confirmation?: boolean;
   last_result?: { status: Verification; category: string | null; evidence?: Record<string, unknown> };
+  verification_token?: string;
 }
 export interface Problem {
   id: string; topic: string; title: string; expression: string; spoken: Record<string, string>;
+}
+export interface DatasetPrompt {
+  id: string;
+  language: Lang;
+  text: string;
+  expected_expression: string;
 }
 export interface ReportRecord {
   id: number; step_number: number | null; kind: string; source: string;
@@ -67,6 +75,12 @@ export interface Insights {
 export interface WeeklyDigest {
   period_days: number; submission_count: number; student_count: number; generated_at: string;
   error_patterns: { category: string; label: string; count: number }[];
+}
+export interface TeacherComment {
+  id: number;
+  step_id: number;
+  comment_text: string;
+  created_at: string;
 }
 export interface HistoryItem {
   id: string; language: Lang; status: string; created_at: string; problem: string | null;

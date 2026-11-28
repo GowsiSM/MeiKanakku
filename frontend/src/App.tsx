@@ -7,6 +7,7 @@ import { MyWork } from "./pages/MyWork";
 import { SettingsPage } from "./pages/Settings";
 import { ReportView, VerificationPage } from "./pages/Report";
 import { TeacherOverview, TeacherPatterns, TeacherSubmissions, useTeacherAuth } from "./pages/Teacher";
+import { DatasetRecorder } from "./pages/DatasetRecorder";
 
 const read = () => window.location.hash.replace(/^#/, "") || "/";
 
@@ -32,17 +33,20 @@ export default function App() {
   }, []);
 
   const solve = route.match(/^\/solve(?:\/([a-f0-9]+))?$/);
-  const report = route.match(/^\/report\/([a-f0-9]+)$/);
-  const verify = route.match(/^\/verify\/([a-f0-9]+)$/);
-  const teacher = route.startsWith("/teacher");
+  const [routePath, routeQuery = ""] = route.split("?", 2);
+  const verifyToken = new URLSearchParams(routeQuery).get("token");
+  const report = routePath.match(/^\/report\/([a-f0-9]+)$/);
+  const verify = routePath.match(/^\/verify\/([a-f0-9]+)$/);
+  const teacher = routePath.startsWith("/teacher");
 
   let page;
-  if (teacher) page = <Teacher route={route} />;
+  if (teacher) page = <Teacher route={routePath} />;
   else if (solve) page = <Solve id={solve[1]} />;
   else if (report) page = <ReportView id={report[1]} />;
-  else if (verify) page = <VerificationPage id={verify[1]} />;
-  else if (route.startsWith("/work")) page = <MyWork />;
-  else if (route.startsWith("/settings")) page = <SettingsPage />;
+  else if (verify) page = <VerificationPage id={verify[1]} token={verifyToken} />;
+  else if (routePath.startsWith("/work")) page = <MyWork />;
+  else if (routePath.startsWith("/settings")) page = <SettingsPage />;
+  else if (routePath.startsWith("/dataset")) page = <DatasetRecorder />;
   else page = <Home />;
 
   return (

@@ -2,51 +2,56 @@
 
 ## What is built
 
-- Backend: parser, SymPy verifier, session workflow, deterministic feedback (en/ta/hi), SQLite storage, JSON and HTML reports, teacher endpoints, pluggable ASR adapters.
-- Frontend: student Home, problem picker, active solving workspace with all states, My work, report view, Settings and accessibility, teacher overview, submissions, error patterns and submission detail with inspector.
-- Packaging: multi-stage Dockerfiles (`meikanakku-backend`, `meikanakku-frontend`), Compose orchestration with healthchecks and read-only rootfs hardening, unprivileged Nginx proxy, `.dockerignore` files, `.env.example`, `Makefile`, and [docs/DOCKER.md](DOCKER.md).
+- Backend: multilingual parser, SymPy verifier, session workflow, deterministic feedback, SQLite persistence, consented dataset recording, pluggable ASR adapters, and JSON/HTML/CSV teacher reports.
+- Frontend: student solving and confirmation flow, saved-audio transcription fallback, typed fallback, session replay, settings, recognition-correction controls, dataset recorder, and teacher dashboard.
+- Verification and learning: report hash chain/HMAC, QR-linked tamper check, mistake-based checked practice, first-error routing, and rule-based weekly digest.
+- Packaging: Docker/Compose, PWA shell caching, offline mutation queue, demo database seeder, and `make demo`.
 
-## Verified in the build session
+## Verified in the current worktree
 
-- 41 backend tests and 4 frontend tests pass; the frontend type-checks and builds.
-- The app was run against the backend and screenshotted at 1440, 820 and 390px; no horizontal overflow on the main routes.
-- The synthetic transcript parser smoke test passes 4/4 fixtures for English, Hindi, Tamil and Tanglish. Run it with `python backend/benchmarks/run_transcript_smoke.py`.
+- `python -m pytest backend\tests -q`: 45 backend tests pass.
+- `cd frontend && npm test`: 4 frontend unit tests pass; Vitest is scoped to `src` so Playwright tests remain isolated.
+- `cd frontend && npm run build`: TypeScript and Vite production build pass. Vite reports a ~514 kB JavaScript chunk warning.
+- `cd frontend && npm run test:e2e`: 3 Playwright tests pass, covering the demo/report/QR flow, saved-audio fallback with a mocked ASR response, and offline replay after a mid-queue failure. The report flow runs axe on that page only.
+- `python backend\benchmarks\run_transcript_smoke.py`: 106/106 generated typed fixtures pass in each of English, Hindi, Tamil and Tanglish. This is synthetic parser coverage, not ASR accuracy.
+- The demo seeder was run twice against a temporary database; the second run correctly left the already-seeded database unchanged.
 
-## Not verified
+## Evidence limits and deployment blockers
 
-- Real Tamil/Tanglish/Hindi speech-recognition accuracy. The smoke fixtures are typed examples, not recordings; their 100% parse rate is not ASR accuracy, WER, or evidence of real-world performance. A 40-200 utterance, speaker-diverse audio set and model evaluation are still required.
-- `IndicConformerEngine` loading code follows the published model-card pattern but has not been run here; adjust it to the checkpoint you choose.
-- Docker image builds and live Compose startup (`docker compose config` was validated, while live `docker build` / `docker compose up` were not executed in environments without Docker daemon socket access).
-- Real screen readers, low-end Android hardware, Lighthouse scoring, and Tamil/Devanagari clipping at 175% zoom.
-- Speech synthesis voices for Tamil/Hindi on target devices.
-- A scheduled weekly digest delivery. The teacher dashboard currently generates its rule-based last-seven-days digest when opened.
+- No real Tamil/Tanglish/Hindi recordings have been collected or evaluated. The generated typed fixtures are not a speaker-diverse, human-authored benchmark and their 100% parse result is not speech accuracy.
+- The audio benchmark runner supports Whisper, IndicConformer and Vosk, but the selected model checkpoints and full evaluation pipeline have not been validated on participant recordings.
+- The quiet/noisy condition is participant-reported, not measured sound pressure. Do not claim a measured noisy-room result until one is collected.
+- Real screen-reader testing (NVDA, VoiceOver, TalkBack), low-end Android testing, Lighthouse scoring, and Tamil/Devanagari clipping at 175% remain external checks.
+- Teacher authentication is a shared PIN; student identity is a typed name. There are no accounts, class rosters, or logout lifecycle. Replace this with a selected identity provider before deployment.
+- The recording flow requires explicit participant or parent/guardian consent, but this prototype's wording is not a legal review. Confirm applicable child-data requirements before collecting classroom audio.
+- Docker image builds/live Compose, scheduled digest delivery, and model-backed recorded-audio recognition are not verified here.
 
-## Roadmap
+## Implemented trust and safety controls
 
-1. Build the real 40-200 utterance evaluation dataset and report accuracy per language.
-2. Run IndicConformer, Whisper and Vosk against the benchmark, then verify the exact selected checkpoints.
-3. Replace the client-side energy-based silence stop with a validated Silero VAD/streaming deployment if continuous server audio is required. Browser speech interim text is available; server recognition is still batch-based.
-4. Validate NVDA, JAWS, VoiceOver and TalkBack with visually impaired students and teachers.
-5. Complete teacher/student accounts, class rosters and deployment-grade consent/retention controls.
-6. Extend SymPy-backed support beyond linear equations after parser coverage is tested.
-7. Add a locally packaged ASR model and offline TTS for a precisely defined offline subset.
-8. Add teacher/student accounts, class rosters, consent and explicit child-data retention controls before classroom deployment.
-9. Expand the verifier and tested parser grammar for inequalities and simultaneous equations; currently these are unsupported.
+- Dataset audio is stored on the app server for up to 30 days. An hourly cleanup removes expired audio and linked metadata; teachers can export a ZIP or delete an individual recording.
+- Rejected-reading corrections are opt-in, local-only, and expire after 30 days. Repeated pairs are human-review suggestions, not automatic lexicon updates or a measured improvement chart.
+- The offline mutation queue stores transcript text in browser local storage for up to seven days. It can be manually cleared; it is not tied to logout because there is no account/logout flow. Session creation and ASR still need connectivity.
+- Saved audio for solving is transiently sent to server ASR and is not retained by that endpoint; it still needs internet and an available server ASR engine.
+- Report-verification tokens protect the verification endpoint, not general report/session access. Rate limiting is process-local. Do not treat opaque session IDs as authorization.
+- The demo seeder refuses to modify non-empty databases. Demo PIN/signing-secret defaults are for local demonstration only.
 
-## Implemented upgrade work
+## Implemented feature work
 
-- Operation-plus-result utterances are parsed and verified; mismatches return `claim_mismatch` separately.
-- The lexicon includes documented Tanglish/Tamil pronunciation variants and ASR mishearings.
-- Distribution and bracket-drop misconception categories are available.
-- The solving view shows language-labelled word-to-token chips, uncertain recognition, a balance-scale view, and an animated term-sign explanation. The home screen has a five-stage journey map; shared UI motion respects `prefers-reduced-motion`.
-- Browser recognition requests up to three hypotheses, grammar/context scoring selects one and asks a focused digit question when numeric alternatives remain ambiguous.
-- Reports are sealed at submission. The verification route recomputes the SHA-256 chain against the saved head; `REPORT_SIGNING_SECRET` adds HMAC-SHA256 verification. QR codes link to this verification route. Hash-only seals are not signed attestations.
-- The accessible timeline has a keyboard-operable step scrubber and read-aloud text replay. Eyes-closed mode dims the screen, keeps spoken feedback enabled, and can play listening/result cues.
-- Mistake-based practice creates three deterministic exercises whose steps and answers are checked with SymPy. The teacher view includes a rule-based seven-day digest and marks consecutive invalid attempts for review.
-- Mutating actions on an existing session can be queued in browser local storage while the browser reports offline, then replayed serially on reconnection. These entries contain transcript text; do not use this prototype with real child data until privacy/retention requirements are defined. Session creation and server ASR still require connectivity.
-- CSV export and JSON/printable HTML/PDF exports are available.
-- KaTeX typesets supported equation display with a spoken-friendly accessible label. Loading, error and empty states are present across data-backed screens.
-- A PWA manifest and cached-shell service worker are included. The CI parser workflow runs synthetic text fixtures only; it deliberately does not publish an ASR accuracy badge from non-audio data.
+- Operation-plus-result parsing, `claim_mismatch`, distribution and bracket-drop error categories, Tanglish/Tamil variants, and ambiguous-digit clarification.
+- Balance-scale explanation, word-to-token chips, animated term-sign explanation, five-stage journey-map home, reduced-motion support, eyes-closed settings, spoken hints, and optional rule-based justification.
+- Hash-chained reports with optional HMAC signing, QR tamper-check routes, CSV/JSON/printable exports, teacher session replay, and text-only teacher comments.
+- Mistake-based practice with SymPy-checked answers, consecutive-error review routing, and a rule-based seven-day teacher digest generated when the dashboard is opened.
+- A PWA manifest/cached shell and ordered offline mutation replay with idempotency keys. Offline ASR/TTS are not implemented.
+- Dataset recording/export and synthetic parser smoke evaluation. The CI workflow intentionally does not publish an ASR accuracy badge from synthetic text.
+
+## Next steps
+
+1. Collect a speaker-diverse, explicitly consented audio dataset; run Whisper, IndicConformer and Vosk; publish WER and parse accuracy per language and condition.
+2. Measure low-end Android performance, test NVDA/VoiceOver/TalkBack with users, and document results; run Lighthouse and 175% Tamil/Devanagari checks.
+3. Select and integrate a teacher/student identity provider, class rosters, logout cleanup and legally reviewed child-data governance before classroom deployment.
+4. Decide on a license and complete repository metadata/release housekeeping.
+5. Validate streaming/VAD and offline ASR/TTS only for a defined deployment and offline subset.
+6. Expand the tested parser/verifier grammar for fractions, inequalities and simultaneous equations.
 
 ## Mapping to the design recommendation
 

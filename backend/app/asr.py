@@ -87,6 +87,41 @@ class IndicConformerEngine:
         return AsrResult(str(text).strip(), self.name, None, code)
 
 
+class VoskEngine:
+    """Local offline ASR via a pre-downloaded Vosk model and mono 16 kHz WAV."""
+    name = "vosk"
+    _model = None
+    _model_path = None
+
+    def transcribe(self, path: str, language: str) -> AsrResult:
+        import json
+        import wave
+        try:
+            from vosk import KaldiRecognizer, Model  # type: ignore
+        except ImportError as exc:
+            raise AsrUnavailable("vosk is not installed") from exc
+        model_path = os.getenv("VOSK_MODEL_PATH", "")
+        if not model_path or not os.path.isdir(model_path):
+            raise AsrUnavailable("VOSK_MODEL_PATH must point to a downloaded Vosk model")
+        try:
+            with wave.open(path, "rb") as audio:
+                if audio.getnchannels() != 1 or audio.getframerate() != 16000:
+                    raise AsrUnavailable("Vosk requires mono 16 kHz PCM WAV audio")
+                if VoskEngine._model_path != model_path:
+                    VoskEngine._model = Model(model_path)
+                    VoskEngine._model_path = model_path
+                recognizer = KaldiRecognizer(VoskEngine._model, audio.getframerate())
+                while True:
+                    chunk = audio.readframes(4000)
+                    if not chunk:
+                        break
+                    recognizer.AcceptWaveform(chunk)
+                result = json.loads(recognizer.FinalResult())
+        except (wave.Error, OSError) as exc:
+            raise AsrUnavailable(f"Vosk could not read WAV audio: {exc}") from exc
+        return AsrResult(result.get("text", ""), self.name, None, language)
+
+
 def get_engine(language: str) -> Engine:
     choice = os.getenv("ASR_ENGINE", "mock").lower()
     if choice == "mock":
@@ -97,6 +132,8 @@ def get_engine(language: str) -> Engine:
         return WhisperEngine() if language == "en" else IndicConformerEngine()
     if choice == "auto":  # English -> Whisper, Tamil/Tanglish/Hindi -> IndicConformer
         return WhisperEngine() if language == "en" else IndicConformerEngine()
+    if choice == "vosk":
+        return VoskEngine()
     raise AsrUnavailable(f"unknown ASR_ENGINE {choice!r}")
 
 

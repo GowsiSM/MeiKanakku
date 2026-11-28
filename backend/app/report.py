@@ -45,6 +45,7 @@ def build_report(sid: str) -> dict:
             "asr_hypotheses": (s["parse"] or {}).get("asr_hypotheses", []),
             "selected_hypothesis": (s["parse"] or {}).get("selected_hypothesis"),
             "digit_confirmation": (s["parse"] or {}).get("digit_confirmation"),
+            "justification_transcript": s["justification_transcript"],
             "in_solution_chain": s["in_chain"],
         }
         records.append(rec)
@@ -145,6 +146,7 @@ def render_html(rep: dict) -> str:
     <dt>Student correction</dt><dd>{e(r['student_correction_transcript'] or '—')}</dd>
     <dt>Confirmed transcript</dt><dd>{e(r['confirmed_transcript'] or '—')}</dd>
     <dt>Interpreted expression</dt><dd>{e(r['interpreted_expression'] or '—')}</dd>
+    {f'<dt>Student justification (transcript)</dt><dd>{e(r["justification_transcript"])}</dd>' if r['justification_transcript'] else ''}
     {f'<dt>Error type</dt><dd>{e(cat)}</dd>' if cat else ''}
     {f'<dt>Hint given</dt><dd>{e(r["hint"])}</dd>' if r['hint'] else ''}
   </dl>

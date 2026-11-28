@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { useSettings } from "../lib/settings";
 import { t, LANG_LABEL, type Key } from "../lib/i18n";
 import type { Lang } from "../lib/types";
-import { api, offlineQueueCount, OFFLINE_QUEUE_CHANGE, OFFLINE_QUEUE_ERROR } from "../lib/api";
+import { api, clearOfflineQueue, offlineQueueCount, offlineQueueError, OFFLINE_QUEUE_CHANGE, OFFLINE_QUEUE_ERROR } from "../lib/api";
 import { speak, useVoice } from "../lib/speech";
 
 export const go = (path: string) => { window.location.hash = path; };
@@ -13,6 +13,7 @@ const STUDENT: Item[] = [
   { path: "/", icon: "home", label: "navHome", match: (r) => r === "/" },
   { path: "/solve", icon: "mic", label: "navSolve", match: (r) => r.startsWith("/solve") },
   { path: "/work", icon: "history", label: "navWork", match: (r) => r.startsWith("/work") || r.startsWith("/report") },
+  { path: "/dataset", icon: "mic", label: "navDataset", match: (r) => r.startsWith("/dataset") },
   { path: "/settings", icon: "gear", label: "navSettings", match: (r) => r.startsWith("/settings") },
 ];
 const TEACHER: Item[] = [
@@ -54,6 +55,7 @@ export function Shell({ route, children, immersive, teacher }: { route: string; 
   useEffect(() => {
     const refresh = () => {
       setOnline(navigator.onLine);
+      setQueueError(offlineQueueError());
       try { setQueueCount(offlineQueueCount()); } catch (error) { setQueueError((error as Error).message); }
     };
     const changed = (event: Event) => {
@@ -123,6 +125,9 @@ export function Shell({ route, children, immersive, teacher }: { route: string; 
         {!online ? "Offline" : "Online"}{queueCount > 0 ? ` · ${queueCount} step${queueCount === 1 ? "" : "s"} waiting to sync` : ""}
       </span>
       : null;
+  const clearQueued = () => {
+    if (window.confirm("Discard all saved offline transcripts? They will not be synced.")) clearOfflineQueue();
+  };
   const items = teacher ? TEACHER : STUDENT;
   const mobileItems = teacher ? TEACHER.slice(0, 3) : STUDENT;
   const wide = !collapsed;
@@ -168,6 +173,10 @@ export function Shell({ route, children, immersive, teacher }: { route: string; 
           {connectionStatus}{voiceNav}<LanguagePicker />
         </header>
         <main id="main" tabIndex={-1} className={`mx-auto w-full max-w-[1440px] flex-1 px-4 pb-8 md:px-7 lg:px-9 ${immersive ? "pb-[300px] md:pb-8" : "pb-24 md:pb-8"}`}>
+          {queueCount > 0 && <aside className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber/40 bg-amber-soft p-3 text-sm" role="status">
+            <span>Offline transcripts are stored in this browser for at most 7 days and sync when online. Clear them before sharing this device.</span>
+            <button type="button" className="btn-quiet" onClick={clearQueued}>Clear saved steps</button>
+          </aside>}
           {children}
         </main>
         {!immersive && (

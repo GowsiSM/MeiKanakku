@@ -9,6 +9,7 @@ import { api, offlineQueueSessionCount, OFFLINE_QUEUE_SYNCED, OfflineQueuedError
 import { useSettings } from "../lib/settings";
 import { t } from "../lib/i18n";
 import { playCue, speak, stopSpeaking, useVoice, type Captured } from "../lib/speech";
+import { recordRecognitionCorrection } from "../lib/recognitionFeedback";
 import type { Problem, SessionState, Step } from "../lib/types";
 
 /* ---------- problem picker (step before a session exists) ---------- */
@@ -66,6 +67,9 @@ function ConfirmCard({ p, onYes, onNo, onDigit, busy }: {
           </span>
         </p>
       )}
+      {parse && parse.confidence < 0.8 && <p className="mt-3 rounded-lg bg-amber-soft px-3 py-2 text-sm" role="status">
+        I may be unsure about some of these words. Please check the reading before continuing.
+      </p>}
       {parse?.digit_confirmation?.choices && parse.digit_confirmation.hypotheses && <div className="mt-3 rounded-lg border border-amber bg-amber-soft p-3" role="group" aria-label="Clarify the recognized number">
         <p className="font-semibold" role="alert">Which number did you say: {parse.digit_confirmation.choices.join(" or ")}?</p>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -102,6 +106,46 @@ function Timeline({ chain, ui }: { chain: Step[]; ui: ReturnType<typeof useSetti
   );
 }
 
+function JustificationPrompt({ id, language }: { id: string; language: SessionState["session"]["language"] }) {
+  const [text, setText] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const voiceRef = useRef<{ done: () => void } | null>(null);
+  const voice = useVoice(language, "browser", (captured) => {
+    if (captured.text) setText(captured.text);
+    voiceRef.current?.done();
+  });
+  voiceRef.current = voice;
+  const check = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try {
+      const result = await api.justify(id, text.trim());
+      setMessage(result.message);
+    } catch (e) { setMessage((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <details className="card mt-4 p-4">
+      <summary className="min-h-[44px] cursor-pointer font-semibold">Optional: explain why this step keeps the equation balanced</summary>
+      <div className="mt-3 grid gap-2">
+        <label className="grid gap-1 text-sm font-semibold">Your explanation
+          <textarea className="input min-h-20" maxLength={500} value={text} onChange={(e) => setText(e.target.value)}
+            placeholder="For example: the same operation must be applied to both sides." />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-quiet" onClick={() => voice.status === "listening" ? voice.stop() : void voice.start()}>
+            {voice.status === "listening" ? "Stop speaking" : "Speak your reason"}
+          </button>
+          <button type="button" className="btn-primary" disabled={busy || !text.trim()} onClick={() => void check()}>Check explanation</button>
+        </div>
+        {voice.error && <p role="alert" className="text-sm text-error">Voice input error: {voice.error}</p>}
+        {message && <p role="status" className="text-sm">{message}</p>}
+      </div>
+    </details>
+  );
+}
+
 /* ---------- active solving workspace: one screen, many states ---------- */
 function Workspace({ id }: { id: string }) {
   const { s, ui } = useSettings();
@@ -110,9 +154,24 @@ function Workspace({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [queuedPending, setQueuedPending] = useState(false);
   const [err, setErr] = useState("");
-  const [fb, setFb] = useState<{ kind: "ok" | "bad" | "warn"; text: string; expr?: string } | null>(null);
+  const [fb, setFb] = useState<{ kind: "ok" | "bad" | "warn"; text: string; expr?: string; category?: string | null } | null>(null);
+  const [ladderText, setLadderText] = useState("");
+  const [ladderBusy, setLadderBusy] = useState(false);
   const stRef = useRef<SessionState | null>(null);
   stRef.current = st;
+  const rejectedReading = useRef<{ transcript: string; language: SessionState["session"]["language"] } | null>(null);
+
+  const rememberRejected = useCallback((step: Step | null | undefined, language: SessionState["session"]["language"]) => {
+    if (step?.raw_transcript) rejectedReading.current = { transcript: step.raw_transcript, language };
+  }, []);
+
+  const saveCorrection = useCallback((corrected: string) => {
+    const rejected = rejectedReading.current;
+    rejectedReading.current = null;
+    if (rejected && s.recognitionFeedbackOptIn) {
+      recordRecognitionCorrection(rejected.language, rejected.transcript, corrected);
+    }
+  }, [s.recognitionFeedbackOptIn]);
 
   const apply = useCallback((n: SessionState, opts: { quiet?: boolean } = {}) => {
     setSt(n);
@@ -125,7 +184,8 @@ function Workspace({ id }: { id: string }) {
       if (s.soundFeedback) playCue(lr.status === "verified" ? "verified" : "retry");
       const last = n.steps[n.steps.length - 1];
       setFb(lr.status === "verified" ? { kind: "ok", text: n.say ?? "" }
-        : { kind: lr.status === "invalid" ? "bad" : "warn", text: n.say ?? "", expr: last?.expression_display ?? undefined });
+        : { kind: lr.status === "invalid" ? "bad" : "warn", text: n.say ?? "",
+          expr: last?.expression_display ?? undefined, category: lr.category });
     } else if (n.unrecognised || n.unclear_confirmation) setFb({ kind: "warn", text: n.say ?? "" });
     else setFb(null);
   }, [announce, s.eyesClosed, s.speak, s.soundFeedback]);
@@ -154,6 +214,7 @@ function Workspace({ id }: { id: string }) {
             kind: last.verification === "verified" ? "ok" : last.verification === "invalid" ? "bad" : "warn",
             text: last.hint ?? "Your saved step has synced.",
             expr: last.expression_display ?? undefined,
+            category: last.error_category,
           });
         }
         const syncedMessage = "Your saved offline step has synced.";
@@ -180,7 +241,7 @@ function Workspace({ id }: { id: string }) {
     finally { setBusy(false); }
   }, [apply, announce]);
 
-  const handleText = useCallback((text: string, conf?: number | null, source: "speech" | "typed" = "speech", alternatives?: string[]) => {
+  const handleText = useCallback((text: string, conf?: number | null, source: "speech" | "typed" = "speech", alternatives?: string[], engine?: string) => {
     const command = text.toLowerCase().trim();
     if (["go to my work", "open my work", "என் பணிக்கு போ", "मेरा काम खोलो"].includes(command)) {
       go("/work");
@@ -197,13 +258,44 @@ function Workspace({ id }: { id: string }) {
     const cur = stRef.current;
     if (!cur) return;
     stopSpeaking();
-    if (cur.phase === "awaiting_confirmation") return run(() => api.confirm(id, { spoken: text }));
+    if (cur.phase === "awaiting_confirmation") {
+      if (["no", "nope", "wrong", "illa", "illai", "இல்லை", "இல்ல", "nahi", "nahin", "नहीं", "galat", "गलत"]
+        .some((word) => command === word || command.startsWith(`${word} `))) {
+        rememberRejected(cur.pending, cur.session.language);
+      }
+      return run(() => api.confirm(id, { spoken: text }));
+    }
+    saveCorrection(text);
     return run(() => api.utterance(id, text, {
       language: cur.session.language,
-      engine: source === "typed" ? "typed" : s.asrMode === "server" ? "server" : "browser",
+      engine: source === "typed" ? "typed" : engine ?? (s.asrMode === "server" ? "server" : "browser"),
       confidence: conf, source, alternatives,
     }));
-  }, [id, run, s.asrMode]);
+  }, [id, rememberRejected, run, saveCorrection, s.asrMode]);
+
+  const handleAudioFile = useCallback(async (file: File) => {
+    const extension = file.name.match(/\.[^.]+$/)?.[0].toLowerCase();
+    if (!extension || ![".webm", ".wav", ".ogg", ".m4a", ".mp4", ".mp3"].includes(extension)) {
+      setErr("Choose a WebM, WAV, OGG, M4A, MP4, or MP3 audio file.");
+      return;
+    }
+    if (!file.size || file.size > 15 * 1024 * 1024) {
+      setErr("Choose an audio file smaller than 15 MiB.");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      const result = await api.transcribe(file, stRef.current?.session.language ?? s.language, file.name);
+      await handleText(result.text, result.confidence, "speech", undefined, "server");
+    } catch (error) {
+      const message = (error as Error).message;
+      setErr(message);
+      announce(message, true);
+    } finally {
+      setBusy(false);
+    }
+  }, [announce, handleText, s.language]);
 
   const voice = useVoice(st?.session.language ?? s.language, s.asrMode, async (c: Captured) => {
     try {
@@ -225,12 +317,15 @@ function Workspace({ id }: { id: string }) {
       else if (e.key === " " && el.tagName !== "BUTTON") { e.preventDefault(); voice.status === "listening" ? voice.stop() : !busy && voice.start(); }
       else if (cur.phase === "awaiting_confirmation" && !busy) {
         if (e.key.toLowerCase() === "y") run(() => api.confirm(id, { decision: "yes" }));
-        if (e.key.toLowerCase() === "n") run(() => api.confirm(id, { decision: "no" }));
+        if (e.key.toLowerCase() === "n") {
+          rememberRejected(cur.pending, cur.session.language);
+          run(() => api.confirm(id, { decision: "no" }));
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, id, run, voice]);
+  }, [busy, id, rememberRejected, run, voice]);
 
   if (err && !st) return <p role="alert" className="mt-8 rounded-lg bg-error-soft p-4 text-error">{err}</p>;
   if (!st) return <LoadingState label="Loading your solving session" />;
@@ -241,6 +336,22 @@ function Workspace({ id }: { id: string }) {
     : st.phase === "awaiting_problem" ? t("speakNewProblem", ui) : st.phase === "solved" ? t("stSolved", ui) : t("speakNext", ui);
   const example = st.phase === "awaiting_problem" ? "Two x plus four equals ten" : "Subtract four from both sides";
   const submitted = st.phase === "submitted";
+  const speakHint = (text: string) => {
+    setLadderText(text);
+    speak(text, st.session.language, s.speak || s.eyesClosed);
+  };
+  const showWorkedFirstStep = async () => {
+    setLadderBusy(true);
+    try {
+      const item = await api.hintExample(id);
+      if (!item.verified) throw new Error("No verified example is available right now.");
+      const text = `Similar problem ${item.problem}. A checked first balanced step is ${item.correct_step}.`;
+      setLadderText(text);
+      speak(text, st.session.language, s.speak || s.eyesClosed);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally { setLadderBusy(false); }
+  };
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_var(--panel,320px)] xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -276,18 +387,33 @@ function Workspace({ id }: { id: string }) {
             </p>
             {fb.expr && fb.kind !== "ok" && <Equation className="mt-1 !text-2xl">{fb.expr}</Equation>}
             <p className="mt-1">{fb.text}</p>
+            {fb.kind === "bad" && <div className="mt-3 flex flex-wrap gap-2" aria-label="Spoken hint ladder">
+              <button type="button" className="btn-quiet" onClick={() => speakHint("Nudge: check the right side and keep both sides of the equation balanced.")}>Nudge</button>
+              <button type="button" className="btn-quiet" onClick={() => speakHint(`Hint: ${fb.text}`)}>Hint</button>
+              <button type="button" className="btn-quiet" disabled={ladderBusy} onClick={() => void showWorkedFirstStep()}>
+                {ladderBusy ? "Checking example…" : "Hear a checked first step"}
+              </button>
+            </div>}
+            {ladderText && fb.kind === "bad" && <p className="mt-2 text-sm text-muted" role="status">{ladderText}</p>}
           </div>
         )}
         {err && <p role="alert" className="mt-3 rounded-lg bg-error-soft px-3 py-2 text-error">{err}</p>}
+        {st.chain.length > 1 && st.chain.at(-1)?.verification === "verified" && !submitted
+          && <JustificationPrompt id={id} language={st.session.language} />}
 
         <div className="mt-6">
           {st.phase === "awaiting_confirmation" && st.pending ? (
             <ConfirmCard p={st.pending} busy={busy || queuedPending}
               onYes={() => run(() => api.confirm(id, { decision: "yes" }))}
-              onNo={() => run(() => api.confirm(id, { decision: "no" }))}
+              onNo={() => {
+                rememberRejected(st.pending, st.session.language);
+                return run(() => api.confirm(id, { decision: "no" }));
+              }}
               onDigit={(hypothesis) => run(async () => {
+                rememberRejected(st.pending, st.session.language);
                 try { await api.confirm(id, { decision: "no" }); }
                 catch (error) { if (!(error instanceof OfflineQueuedError)) throw error; }
+                saveCorrection(hypothesis);
                 return api.utterance(id, hypothesis, {
                   language: st.session.language, engine: "browser", source: "speech",
                 });
@@ -333,7 +459,7 @@ function Workspace({ id }: { id: string }) {
           <div className="mt-6">
             <VoiceDock status={voice.status} busy={busy || queuedPending} level={voice.level} interim={voice.interim} error={voice.error}
               label={dockLabel} onStart={() => { if (s.soundFeedback) playCue("listen"); voice.start(); }} onStop={voice.stop} onCancel={voice.cancel}
-              onType={(x) => handleText(x, null, "typed")} />
+              onType={(x) => handleText(x, null, "typed")} onAudioFile={(file) => { void handleAudioFile(file); }} />
           </div>
         )}
       </div>

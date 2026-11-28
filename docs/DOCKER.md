@@ -142,6 +142,7 @@ All container-relevant variables in [.env.example](../.env.example):
 | `VITE_API_BASE` | `""` | Optional build-time API origin override for frontend |
 | `DATABASE_PATH` | `/data/ganit_vaani.db` | SQLite path inside the backend container |
 | `CORS_ORIGINS` | `http://localhost:8080,http://localhost:5173` | Allowed browser origins for direct API access |
-| `TEACHER_PIN` | `2468` | Teacher workspace PIN (set `TEACHER_PIN=` empty to disable) |
+| `TEACHER_PIN` | required | Shared teacher workspace PIN; configure a strong value. Empty/unset values deny access. Use an OIDC provider for deployment. |
+| `API_RATE_LIMIT` | `600` | Approximate per-process API requests per client IP per minute; use a shared gateway limiter in multi-worker deployments. |
 | `REPORT_SIGNING_SECRET` | `""` | Optional HMAC-SHA256 secret for signed reports |
 | `ASR_ENGINE` | `mock` | Server ASR adapter (`mock`, `whisper`, `indic`, `auto`) |

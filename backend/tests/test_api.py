@@ -1,12 +1,15 @@
 import os
+import zipfile
+from io import BytesIO
+from pathlib import Path
 os.environ["DATABASE_PATH"] = ":memory:"
-os.environ.pop("TEACHER_PIN", None)  # tests must not depend on the developer's .env
+os.environ["TEACHER_PIN"] = "test-pin"
 os.environ["ASR_MOCK_TEXT"] = "two x plus four equals ten"
 from fastapi.testclient import TestClient
 from app import db
 from app.main import app
 
-c = TestClient(app)
+c = TestClient(app, headers={"X-Teacher-Pin": "test-pin"})
 
 def say(sid, text, decision="yes"):
     r = c.post(f"/api/sessions/{sid}/utterance", json={"text": text}).json()
@@ -14,7 +17,6 @@ def say(sid, text, decision="yes"):
     return c.post(f"/api/sessions/{sid}/confirm", json={"decision": decision}).json()
 
 def test_full_flow_with_error_and_report(monkeypatch):
-    monkeypatch.delenv("TEACHER_PIN", raising=False)
     db.reset()
     s = c.post("/api/sessions", json={"student_name": "Asha", "language": "ta-en", "problem_id": "p1"}).json()
     sid = s["session"]["id"]
@@ -77,18 +79,108 @@ def test_audio_mock_engine(monkeypatch):
 
 def test_teacher_pin(monkeypatch):
     monkeypatch.setenv("TEACHER_PIN", "1234")
-    assert c.get("/api/teacher/insights").status_code == 401
-    assert c.get("/api/teacher/insights", headers={"X-Teacher-Pin": "1234"}).status_code == 200
+    unauthenticated = TestClient(app)
+    assert unauthenticated.get("/api/teacher/insights").status_code == 401
+    assert unauthenticated.get("/api/teacher/insights", headers={"X-Teacher-Pin": "1234"}).status_code == 200
+
+def test_dataset_recording_requires_consent_and_expires(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from app import dataset
+
+    db.reset()
+    monkeypatch.setenv("DATASET_AUDIO_DIR", str(tmp_path))
+    prompt = c.get("/api/dataset/prompts/ta-en").json()[0]
+    assert len(c.get("/api/dataset/prompts/ta-en").json()) >= 100
+    common = {
+        "language": "ta-en", "prompt_id": prompt["id"], "speaker_id": "speaker-07",
+        "condition": "quiet",
+    }
+    refused = c.post("/api/dataset/recordings", data=common,
+                     files={"file": ("sample.webm", b"audio", "audio/webm")})
+    assert refused.status_code == 422
+    with_personal_identifier = c.post(
+        "/api/dataset/recordings",
+        data={**common, "speaker_id": "JaneDoe", "consent_confirmed": "true"},
+        files={"file": ("sample.webm", b"audio", "audio/webm")},
+    )
+    assert with_personal_identifier.status_code == 422
+    accepted = c.post("/api/dataset/recordings", data={**common, "consent_confirmed": "true"},
+                      files={"file": ("sample.webm", b"audio", "audio/webm")})
+    assert accepted.status_code == 201
+    saved = db.one("SELECT * FROM dataset_recordings WHERE id=?", (accepted.json()["id"],))
+    assert saved["expected_expression"] == prompt["expected_expression"]
+    assert saved["speaker_id"] == "speaker-07" and saved["consent_version"]
+    with zipfile.ZipFile(BytesIO(c.get("/api/teacher/dataset-recordings.zip").content)) as exported:
+        assert "labels.csv" in exported.namelist()
+        assert any(name.startswith("audio/") for name in exported.namelist())
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat(timespec="seconds")
+    db.execute("UPDATE dataset_recordings SET expires_at=?", (old,))
+    assert dataset.cleanup_expired() == 1
+    assert db.one("SELECT id FROM dataset_recordings WHERE id=?", (accepted.json()["id"],)) is None
+    assert not Path(saved["file_path"]).exists()
+
+def test_justification_hint_and_transcript_only_teacher_comments():
+    db.reset()
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    state = say(sid, "subtract four from both sides")
+    assert state["chain"][-1]["verification"] == "verified"
+    step_id = state["chain"][-1]["id"]
+    rejected = c.post(f"/api/sessions/{sid}/justification", json={"text": "because I said so"})
+    assert rejected.status_code == 200 and not rejected.json()["accepted"]
+    accepted = c.post(f"/api/sessions/{sid}/justification", json={
+        "text": "I apply the same operation to both sides to keep them equal.",
+    })
+    assert accepted.json()["accepted"]
+    current = c.get(f"/api/sessions/{sid}").json()
+    assert current["chain"][-1]["justification_transcript"].startswith("I apply")
+    example = c.get(f"/api/sessions/{sid}/hint-example").json()
+    assert example["verified"] and "final_answer" not in example
+    comments = c.post(f"/api/teacher/submissions/{sid}/comments", json={
+        "step_id": step_id, "text": "Good explanation, keep checking both pans.",
+    })
+    assert comments.status_code == 201
+    assert c.get(f"/api/teacher/submissions/{sid}/comments").json()[0]["comment_text"].startswith("Good explanation")
+    other = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    assert c.post(f"/api/teacher/submissions/{other}/comments", json={
+        "step_id": step_id, "text": "Must not attach to another session.",
+    }).status_code == 404
+
+def test_rate_limit_returns_retry_after(monkeypatch):
+    from app import main
+    main._request_times.clear()
+    monkeypatch.setattr(main, "_api_rate_limit", 1)
+    assert c.get("/api/problems").status_code == 200
+    limited = c.get("/api/problems")
+    assert limited.status_code == 429 and limited.headers["retry-after"] == "60"
+    main._request_times.clear()
+
+def test_offline_idempotency_prevents_duplicate_session_mutations():
+    db.reset()
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    headers = {"Idempotency-Key": "offline-test-utterance"}
+    path = f"/api/sessions/{sid}/utterance"
+    first = c.post(path, headers=headers, json={"text": "subtract four from both sides"})
+    replay = c.post(path, headers=headers, json={"text": "subtract four from both sides"})
+    assert first.status_code == replay.status_code == 200
+    assert first.json() == replay.json()
+    assert len(c.get(f"/api/sessions/{sid}").json()["steps"]) == 2
+    reused = c.post(path, headers=headers, json={"text": "subtract five from both sides"})
+    assert reused.status_code == 409
 
 def test_report_seal_detects_changed_record_and_checks_hmac(monkeypatch):
     db.reset()
     monkeypatch.setenv("REPORT_SIGNING_SECRET", "test-signing-key")
-    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    created = c.post("/api/sessions", json={"problem_id": "p1"}).json()
+    sid = created["session"]["id"]
+    token_headers = {"X-Report-Verification": created["verification_token"]}
+    public_client = TestClient(app)
     c.post(f"/api/sessions/{sid}/submit")
-    verified = c.get(f"/api/sessions/{sid}/verify").json()
+    assert public_client.get(f"/api/sessions/{sid}/verify").status_code == 404
+    assert public_client.get(f"/api/sessions/{sid}/verify", headers={"X-Report-Verification": "wrong"}).status_code == 404
+    verified = public_client.get(f"/api/sessions/{sid}/verify", headers=token_headers).json()
     assert verified["verified"] and verified["signed"] and verified["signature_valid"]
     db.execute("UPDATE steps SET expr_display='tampered' WHERE session_id=?", (sid,))
-    changed = c.get(f"/api/sessions/{sid}/verify").json()
+    changed = public_client.get(f"/api/sessions/{sid}/verify", headers=token_headers).json()
     assert not changed["verified"] and changed["message"] == "The report records do not match the saved integrity seal."
 
 def test_practice_items_are_sympy_verified_and_custom_problem_starts():

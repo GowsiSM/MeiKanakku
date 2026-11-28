@@ -4,3 +4,4 @@ torch>=2.2                 # IndicConformer (Tamil / Hindi)
 torchaudio>=2.2
 transformers>=4.40
 silero-vad>=5.1            # optional voice-activity detection
+vosk>=0.3.45               # optional; requires a separate downloaded model

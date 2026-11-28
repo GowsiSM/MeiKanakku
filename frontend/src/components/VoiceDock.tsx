@@ -8,11 +8,12 @@ import type { VoiceStatus } from "../lib/speech";
 interface Props {
   status: VoiceStatus; busy: boolean; level: number; interim: string; error: string | null;
   label: string; onStart: () => void; onStop: () => void; onCancel: () => void; onType: (text: string) => void;
+  onAudioFile: (file: File) => void;
 }
 
 /** Persistent mic control. Sticky at the bottom on mobile, inline on larger screens.
  *  A typed fallback and a visible stop/cancel are always available. */
-export function VoiceDock({ status, busy, level, interim, error, label, onStart, onStop, onCancel, onType }: Props) {
+export function VoiceDock({ status, busy, level, interim, error, label, onStart, onStop, onCancel, onType, onAudioFile }: Props) {
   const { ui } = useSettings();
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState("");
@@ -45,6 +46,19 @@ export function VoiceDock({ status, busy, level, interim, error, label, onStart,
             <Icon n="keyboard" size={18} /> <span className="hidden sm:inline">{t("typeInstead", ui)}</span>
           </button>
         </div>
+
+        <label htmlFor="saved-audio" className={`btn-quiet ${processing ? "pointer-events-none opacity-50" : "cursor-pointer"}`}>
+          Use saved audio (server transcription)
+        </label>
+        <input id="saved-audio" type="file" accept="audio/*,.webm,.wav,.ogg,.m4a,.mp4,.mp3" className="sr-only-live"
+          disabled={processing} onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (file) onAudioFile(file);
+            event.currentTarget.value = "";
+          }} />
+        <p className="max-w-xl text-center text-xs text-muted">
+          The selected audio is sent to the server for transcription and is not retained. Internet and server ASR are required.
+        </p>
 
         {typing && (
           <form className="flex w-full gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { onType(text.trim()); setText(""); } }}>

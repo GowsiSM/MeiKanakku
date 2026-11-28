@@ -24,6 +24,13 @@ typed text ───────────────────────
 4. **Verify.** `check_step` compares solution sets with `sympy.solveset`. Outcomes: `verified`, `invalid` (with category) or `warning` (same equation, or a return to an earlier step). Only `verified` steps extend the solution chain.
 5. **Learn.** The first invalid step, error category and deterministic hint are stored; teachers see them in the Reasoning Canvas and Insights.
 
+## Recording and feedback data
+
+- The dataset recorder fetches curated prompts and uploads audio only after an explicit consent confirmation. The server derives prompt labels from its corpus, stores audio plus linked metadata for 30 days, and removes expired files/rows hourly. Teacher-PIN-protected ZIP export and single-recording deletion support evaluation workflows. Quiet/noisy is a participant-reported condition.
+- Saved-audio transcription for solving is a separate transient endpoint; accepted audio is sent to the configured server ASR engine and is not placed in the dataset store. It still needs a network connection.
+- Rejected read-back corrections are opt-in and local to the browser. Corrections expire after 30 days, may be exported or cleared, and repeated pairs only suggest human review. They do not automatically update the parser.
+- Offline session mutations are stored in browser local storage for at most seven days and replayed in order with idempotency keys. Clear them before sharing a device. Session creation and transcription still require a connection.
+
 ## Records that are never merged
 
 | Column | Meaning | Mutable? |
@@ -64,12 +71,17 @@ Undo and "no" only change `state`/`in_chain`; rows are never deleted or rewritte
 | GET | `/api/problems` | practice problems with example phrases in 4 languages |
 | POST | `/api/parse` | stateless parser preview |
 | POST | `/api/transcribe` | audio → text |
+| GET | `/api/dataset/prompts/{language}` | prompted recording tasks |
+| POST | `/api/dataset/recordings` | consent-confirmed evaluation audio |
+| GET | `/api/teacher/dataset-recordings.zip` | teacher-PIN-protected audio and labels export |
+| DELETE | `/api/teacher/dataset-recordings/{recording_id}` | delete a recording and metadata |
 | POST | `/api/sessions` | start session (optionally with a problem) |
 | GET | `/api/sessions/{id}` | full state |
 | POST | `/api/sessions/{id}/utterance` | submit transcript |
 | POST | `/api/sessions/{id}/confirm` | `{decision}` or `{spoken}` |
 | POST | `/api/sessions/{id}/undo` / `/submit` | undo last verified step / finish |
-| GET | `/api/sessions/{id}/report` and `/report.html` | JSON / printable report |
+| GET | `/api/sessions/{id}/report`, `/report.html`, `/report.csv` | JSON / printable / CSV report |
+| GET | `/api/sessions/{id}/verify` | verify a sealed report using its capability token |
 | GET | `/api/teacher/submissions`, `/{id}`, `/insights` | teacher workspace (`X-Teacher-Pin`) |
 
 ## Container deployment
@@ -82,3 +94,6 @@ For production/classroom packaging, the frontend and backend run as separate, no
 - Student identity is a typed name. Anyone can read a session whose id they know.
 - Linear equations, brackets and simple powers only. Division by a variable and inequalities are rejected as unparseable.
 - Student *claims* ("x equals six") are checked, but operations spoken by the student ("subtract four") are applied by the app, so those cannot be wrong. Invalid steps arise when the student states a result.
+- Rate limiting is process-local; use a shared gateway limiter in multi-worker deployments.
+- The report capability token protects verification, not general report/session access. Do not treat opaque session IDs as authorization.
+- There are no real speech evaluation results, independently reviewed privacy policy, deployed identity provider, or device/assistive-technology validation results yet.

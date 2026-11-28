@@ -45,6 +45,18 @@ export function TeacherOverview() {
   const [digest, setDigest] = useState<WeeklyDigest | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
+  const [exportError, setExportError] = useState("");
+  const exportRecordings = async () => {
+    setExportError("");
+    try {
+      const archive = await api.datasetArchive();
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(archive);
+      link.download = "meikanakku-speech-dataset.zip";
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (e) { setExportError((e as Error).message); }
+  };
   useEffect(() => {
     Promise.all([api.teacherInsights(), api.teacherSubmissions(), api.teacherDigest()])
       .then(([insights, submissions, weekly]) => {
@@ -58,7 +70,11 @@ export function TeacherOverview() {
   const max = Math.max(1, ...(ins?.error_patterns.map((p) => p.count) ?? [1]));
   return (
     <div className="pt-4">
-      <h1 className="text-2xl font-bold text-forest">{t("teacherOverview", ui)}</h1>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-forest">{t("teacherOverview", ui)}</h1>
+        <button type="button" className="btn-quiet" onClick={() => void exportRecordings()}>Export consented speech recordings</button>
+      </header>
+      {exportError && <p role="alert" className="mt-2 text-sm text-error">{exportError}</p>}
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
         <Stat label={t("submissions", ui)} value={ins?.total_submissions ?? 0} />
         <Stat label={t("stSolved", ui)} value={ins?.solved ?? 0} />

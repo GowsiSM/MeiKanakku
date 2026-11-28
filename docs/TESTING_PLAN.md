@@ -1,41 +1,52 @@
 # Testing plan
 
-## Automated (included)
+## Automated checks
 
-| Suite | Command | Covers |
+| Suite | Command | Coverage |
 |---|---|---|
-| `backend/tests/test_parser.py` | `cd backend && python -m pytest` | all four languages → same equation, compounds, brackets, Tamil "both sides", Hindi operations, ambiguity flags, unknown words, yes/no |
-| `backend/tests/test_verifier.py` | same | valid/invalid steps, error classes, no-progress, revisit, unparseable |
-| `backend/tests/test_api.py` | same | full session with an invalid step and a report, correction keeps raw immutable, unclear confirmation, undo, mock-ASR upload, teacher PIN |
-| `frontend/src/lib/i18n.test.ts` | `cd frontend && npm test` | language mapping, screen-reader math strings |
-| Type check + build | `npm run build` | all TSX |
+| Backend parser/verifier/API | `python -m pytest backend\tests -q` | Multilingual parsing, equivalence and error categories, session flow, corrections, reports, API protections |
+| Frontend unit tests | `cd frontend && npm test` | Language mapping and screen-reader math strings |
+| Type check + production build | `cd frontend && npm run build` | TypeScript and Vite production output |
+| Browser E2E + axe | `cd frontend && npm run test:e2e` | Demo recovery/report QR, saved-audio fallback, offline replay; axe scan on the report page |
 
-## Evaluation harness you still need to run (project plan, Phase 1)
+Install Playwright's browser once with `cd frontend && npx playwright install chromium`.
 
-The brief requires at least 40 recorded utterances and says to report actual results. Nothing has been measured here: the mock engine does not exercise real speech.
+## Synthetic parser smoke test
 
-1. Record 40+ utterances: 10 per language (Tamil, Tanglish, English, Hindi), quiet and noisy, several speakers.
-2. Save as `eval/audio/*.wav` with `eval/labels.csv` (`file,language,reference_text,expected_expression`).
-3. For each file call `/api/transcribe`, then `/api/parse`, and compute:
-   - word error rate against `reference_text`
-   - number and operator accuracy
-   - expression parse accuracy (`expression_sym` equals expected)
-   - confirmation success (how often the first read-back is accepted)
-   - end-to-end completion of the demo scenario
-4. Report per language, never pooled.
+```powershell
+python backend\benchmarks\run_transcript_smoke.py
+```
 
-## Manual UI tests
+The generated corpus contains 106 typed fixtures per language. Its current 100% parse result is only a parser smoke test. These generated examples are not 106 diverse human-authored utterances, audio clips, WER, or evidence of real-world ASR quality.
+
+## Recorded-audio evaluation (not yet run)
+
+The `/dataset` page collects prompted clips with language, pseudonymous speaker ID, consent confirmation and participant-selected quiet/noisy condition. Teachers can export a ZIP containing labels and audio. Audio is stored on the app server for up to 30 days, then deleted with linked metadata. Obtain explicit participant or parent/guardian consent before collection; do not upload identifiable or non-consented voices.
+
+After recordings are available:
+
+1. Install ffmpeg and the optional model requirements; configure and record the exact ASR engine/checkpoint.
+2. Export the dataset from the teacher workspace.
+3. Run `python backend\benchmarks\run_audio_benchmark.py <dataset.zip> --engine whisper` (also run `--engine indic` and `--engine vosk` when configured).
+4. Report speaker count, clip count, WER and expression parse accuracy separately for every language and condition. The quiet/noisy label is self-reported and does not measure sound pressure.
+5. Review the corpus and output for consent, duplicate speakers, transcription quality, and utterance diversity. The benchmark runner has not yet been validated against real recordings.
+
+Do not publish synthetic fixture scores as measured audio accuracy. Keep any published results per-language and distinguish measured audio, typed-only fixtures, and untested claims.
+
+## Manual UI and deployment tests
 
 | Area | Check |
 |---|---|
-| Voice | mic permission denied → message + typed fallback works; stop and cancel; Space/Esc/Y/N |
-| Confirmation | say "no", then a corrected sentence → raw transcripts of both appear in the report |
-| Invalid step | "x equals six" after `2x = 6` → gentle feedback, chain unchanged, appears as first incorrect step |
+| Voice | Deny microphone permission; typed and saved-audio fallback work; stop/cancel; Space/Esc/Y/N |
+| Confirmation | Reject a read-back, correct it, then confirm raw and correction transcripts remain distinct in the report |
+| Invalid step | "x equals six" after `2x = 6` gives gentle feedback, leaves the chain unchanged, and appears as the first incorrect step |
+| Offline | Queue mutations offline; reconnect; verify duplicate idempotency and that a failed request retains remaining items |
 | Responsive | 390px, 820px, 1440px: no horizontal scroll, mic dock reachable, bottom nav hidden while solving |
-| Languages | switch among all four; Tamil and Hindi text render with correct fonts |
-| Accessibility | script in `ACCESSIBILITY.md` |
-| Teacher | wrong PIN rejected; detail view shows raw, confirmed, interpreted and verification separately |
+| Languages | Switch among all four; check Tamil and Hindi text rendering |
+| Accessibility | Follow [ACCESSIBILITY.md](ACCESSIBILITY.md); axe currently scans only the report E2E page |
+| Teacher | Wrong PIN rejected; detail view keeps raw, confirmed, interpreted and verification records separate |
+| Devices | Test low-end Android and actual screen readers; record findings rather than inferring them from axe |
 
 ## Browser support caveat
 
-The Web Speech API is available in Chromium browsers and Safari, not Firefox. Tamil recognition quality through it varies by browser and is unmeasured. Use server mode with IndicConformer for the evaluation.
+The Web Speech API is available in Chromium browsers and Safari, not Firefox. Tamil recognition quality through it varies by browser and is unmeasured. Server ASR and saved-audio transcription require internet, ffmpeg/model configuration as applicable, and have not yet been benchmarked on real recordings.

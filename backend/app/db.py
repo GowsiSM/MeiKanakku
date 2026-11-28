@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   updated_at TEXT NOT NULL,
   submitted_at TEXT,
   report_head TEXT,
-  report_signature TEXT
+  report_signature TEXT,
+  verification_token_hash TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,12 +43,43 @@ CREATE TABLE IF NOT EXISTS steps (
   error_category TEXT,
   hint TEXT,
   evidence_json TEXT,
+  justification_transcript TEXT,
   in_chain INTEGER NOT NULL DEFAULT 0,
   replaces_id INTEGER,
   created_at TEXT NOT NULL,
   confirmed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_steps_session ON steps(session_id);
+CREATE TABLE IF NOT EXISTS dataset_recordings (
+  id TEXT PRIMARY KEY,
+  speaker_id TEXT NOT NULL,
+  language TEXT NOT NULL,
+  prompt_id TEXT NOT NULL,
+  prompt_text TEXT NOT NULL,
+  expected_expression TEXT NOT NULL,
+  condition TEXT NOT NULL,
+  consent_version TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS teacher_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  step_id INTEGER NOT NULL REFERENCES steps(id),
+  comment_text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_teacher_comments_session ON teacher_comments(session_id,step_id);
+CREATE TABLE IF NOT EXISTS idempotency_records (
+  idempotency_key TEXT PRIMARY KEY,
+  request_path TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  response_body BLOB NOT NULL,
+  response_status INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
 """
 
 
@@ -65,6 +97,11 @@ def conn() -> sqlite3.Connection:
             _conn.execute("ALTER TABLE sessions ADD COLUMN report_head TEXT")
         if "report_signature" not in columns:
             _conn.execute("ALTER TABLE sessions ADD COLUMN report_signature TEXT")
+        if "verification_token_hash" not in columns:
+            _conn.execute("ALTER TABLE sessions ADD COLUMN verification_token_hash TEXT")
+        step_columns = {row["name"] for row in _conn.execute("PRAGMA table_info(steps)")}
+        if "justification_transcript" not in step_columns:
+            _conn.execute("ALTER TABLE steps ADD COLUMN justification_transcript TEXT")
         _conn.commit()
     return _conn
 
@@ -93,3 +130,7 @@ def execute(sql: str, args: tuple = ()) -> int:
         cur = conn().execute(sql, args)
         conn().commit()
         return cur.lastrowid or 0
+
+
+def purge_expired_idempotency(now: str) -> None:
+    execute("DELETE FROM idempotency_records WHERE expires_at<=?", (now,))
