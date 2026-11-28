@@ -1,0 +1,20 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      args:
+        WITH_ASR: ${WITH_ASR:-0}
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/ganit_vaani.db
+    volumes:
+      - gv-data:/data
+      - hf-cache:/home/gv/.cache   # model downloads persist here when WITH_ASR=1
+    ports: ["8000:8000"]
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports: ["8080:80"]
+volumes:
+  gv-data:
+  hf-cache:

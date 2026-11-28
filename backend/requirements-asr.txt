@@ -1,0 +1,6 @@
+# Optional ASR engines (large downloads). Install only what you use.
+faster-whisper>=1.0        # English via Whisper
+torch>=2.2                 # IndicConformer (Tamil / Hindi)
+torchaudio>=2.2
+transformers>=4.40
+silero-vad>=5.1            # optional voice-activity detection

@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+import { StatusBadge } from "../components/ui";
+import { api, setTeacherPin } from "../lib/api";
+import { useSettings } from "../lib/settings";
+import { ERROR_LABEL, LANG_LABEL, t } from "../lib/i18n";
+import type { Insights, Submission } from "../lib/types";
+
+function Gate({ onOk }: { onOk: () => void }) {
+  const { ui } = useSettings();
+  const [pin, setPin] = useState(""); const [err, setErr] = useState("");
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setTeacherPin(pin);
+    try { await api.teacherInsights(); try { sessionStorage.setItem("gv.pin", pin); } catch { /* ignore */ } onOk(); }
+    catch { setErr("Incorrect PIN"); setTeacherPin(""); }
+  };
+  return (
+    <form onSubmit={submit} className="card mx-auto mt-12 grid max-w-sm gap-3 p-6">
+      <label htmlFor="pin" className="font-semibold">{t("pin", ui)}</label>
+      <input id="pin" type="password" inputMode="numeric" className="input" value={pin} onChange={(e) => setPin(e.target.value)} autoFocus />
+      {err && <p role="alert" className="text-sm text-error">{err}</p>}
+      <button className="btn-primary" type="submit">{t("enter", ui)}</button>
+    </form>
+  );
+}
+
+export function useTeacherAuth() {
+  const [ok, setOk] = useState(false);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    let saved = ""; try { saved = sessionStorage.getItem("gv.pin") ?? ""; } catch { /* ignore */ }
+    setTeacherPin(saved);
+    api.teacherInsights().then(() => setOk(true)).catch(() => setOk(false)).finally(() => setChecked(true));
+  }, []);
+  return { ok, checked, gate: <Gate onOk={() => setOk(true)} /> };
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (<div className="card p-5"><p className="eyebrow">{label}</p><p className="mt-1 text-4xl font-bold text-forest">{value}</p></div>);
+}
+
+export function TeacherOverview() {
+  const { ui } = useSettings();
+  const [ins, setIns] = useState<Insights | null>(null);
+  const [subs, setSubs] = useState<Submission[]>([]);
+  useEffect(() => { api.teacherInsights().then(setIns); api.teacherSubmissions().then(setSubs); }, []);
+  const max = Math.max(1, ...(ins?.error_patterns.map((p) => p.count) ?? [1]));
+  return (
+    <div className="pt-4">
+      <h1 className="text-2xl font-bold text-forest">{t("teacherOverview", ui)}</h1>
+      <div className="mt-5 grid gap-3 sm:grid-cols-3">
+        <Stat label={t("submissions", ui)} value={ins?.total_submissions ?? 0} />
+        <Stat label={t("stSolved", ui)} value={ins?.solved ?? 0} />
+        <Stat label={t("needsReview", ui)} value={ins?.needs_review ?? 0} />
+      </div>
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <section aria-labelledby="rs"><h2 id="rs" className="eyebrow mb-2">{t("needsReview", ui)}</h2><SubmissionList subs={subs.filter((s) => s.needs_review).slice(0, 5)} /></section>
+        <section aria-labelledby="ep"><h2 id="ep" className="eyebrow mb-2">{t("patterns", ui)}</h2><Patterns ins={ins} max={max} /></section>
+      </div>
+    </div>
+  );
+}
+
+function Patterns({ ins, max }: { ins: Insights | null; max: number }) {
+  if (!ins?.error_patterns.length) return <p className="text-muted">—</p>;
+  return (
+    <ul className="grid gap-3">
+      {ins.error_patterns.map((p) => (
+        <li key={p.category} className="card p-4">
+          <div className="flex justify-between gap-3"><span className="font-semibold">{p.label}</span><span>{p.count}</span></div>
+          <div className="mt-2 h-2 rounded-full bg-sage" role="presentation"><div className="h-2 rounded-full bg-forest" style={{ width: `${(p.count / max) * 100}%` }} /></div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function TeacherPatterns() {
+  const { ui } = useSettings();
+  const [ins, setIns] = useState<Insights | null>(null);
+  useEffect(() => { api.teacherInsights().then(setIns); }, []);
+  return (<div className="mx-auto max-w-2xl pt-4"><h1 className="mb-4 text-2xl font-bold text-forest">{t("patterns", ui)}</h1>
+    <Patterns ins={ins} max={Math.max(1, ...(ins?.error_patterns.map((p) => p.count) ?? [1]))} /></div>);
+}
+
+function SubmissionList({ subs }: { subs: Submission[] }) {
+  const { ui } = useSettings();
+  if (!subs.length) return <p className="text-muted">—</p>;
+  return (
+    <ul className="grid gap-3">
+      {subs.map((s) => (
+        <li key={s.id}>
+          <a href={`#/teacher/${s.id}`} className="card grid gap-1 p-4 hover:bg-sage/50 sm:grid-cols-[1fr_auto] sm:items-center">
+            <span>
+              <span className="font-semibold">{s.student_name}</span> <span className="text-sm text-muted">· {LANG_LABEL[s.language]}</span>
+              <span className="block font-math text-xl">{s.problem}</span>
+              {s.first_error_category && <span className="text-sm text-muted">{ERROR_LABEL[s.first_error_category]}</span>}
+            </span>
+            <StatusBadge v={s.needs_review ? "invalid" : "verified"} ui={ui} />
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function TeacherSubmissions() {
+  const { ui } = useSettings();
+  const [subs, setSubs] = useState<Submission[] | null>(null);
+  useEffect(() => { api.teacherSubmissions().then(setSubs); }, []);
+  return (<div className="mx-auto max-w-3xl pt-4"><h1 className="mb-4 text-2xl font-bold text-forest">{t("submissions", ui)}</h1>
+    {subs && <SubmissionList subs={subs} />}</div>);
+}

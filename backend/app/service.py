@@ -1,0 +1,321 @@
+"""Session workflow: Listen -> Understand -> Confirm -> Verify -> Learn."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from . import db, feedback as fb
+from .lexicon import PRACTICE_PROBLEMS
+from .parser import parse_confirmation, parse_utterance
+from .verifier import MathParseError, apply_operation, check_step, parse_equation
+
+
+class WorkflowError(Exception):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _loads(s):
+    return json.loads(s) if s else None
+
+
+def _step_out(r: dict) -> dict:
+    return {
+        "id": r["id"], "idx": r["idx"], "kind": r["kind"], "state": r["state"], "source": r["source"],
+        "raw_transcript": r["raw_transcript"], "correction_transcript": r["correction_transcript"],
+        "confirmed_transcript": r["confirmed_transcript"], "asr_engine": r["asr_engine"],
+        "asr_confidence": r["asr_confidence"], "language": r["language"],
+        "expression_sym": r["expr_sym"], "expression_display": r["expr_display"],
+        "operation": _loads(r["operation_json"]), "parse": _loads(r["parse_json"]),
+        "verification": r["verification"], "error_category": r["error_category"], "hint": r["hint"],
+        "evidence": _loads(r["evidence_json"]), "in_chain": bool(r["in_chain"]),
+        "replaces_id": r["replaces_id"], "created_at": r["created_at"], "confirmed_at": r["confirmed_at"],
+    }
+
+
+def get_session(sid: str) -> dict:
+    s = db.one("SELECT * FROM sessions WHERE id=?", (sid,))
+    if not s:
+        raise WorkflowError("session not found", 404)
+    return s
+
+
+def steps_of(sid: str) -> list[dict]:
+    return db.query("SELECT * FROM steps WHERE session_id=? ORDER BY id", (sid,))
+
+
+def chain(sid: str) -> list[dict]:
+    return [r for r in steps_of(sid) if r["in_chain"]]
+
+
+def pending(sid: str) -> dict | None:
+    rows = [r for r in steps_of(sid) if r["state"] == "pending"]
+    return rows[-1] if rows else None
+
+
+def _solved(sid: str) -> bool:
+    c = chain(sid)
+    if len(c) < 2:
+        return False
+    last = c[-1]
+    return bool(last["verification"] in ("verified", "warning") and
+                (_loads(last["evidence_json"]) or {}).get("is_solution"))
+
+
+def session_state(sid: str) -> dict:
+    s = get_session(sid)
+    rows = steps_of(sid)
+    c = [r for r in rows if r["in_chain"]]
+    p = pending(sid)
+    problem = c[0] if c else None
+    if s["status"] in ("submitted",):
+        phase = "submitted"
+    elif _solved(sid):
+        phase = "solved"
+    elif p is not None:
+        phase = "awaiting_confirmation"
+    elif problem is None:
+        phase = "awaiting_problem"
+    else:
+        phase = "awaiting_step"
+    return {
+        "session": {"id": s["id"], "student_name": s["student_name"], "language": s["language"],
+                    "status": s["status"], "created_at": s["created_at"], "submitted_at": s["submitted_at"]},
+        "phase": phase,
+        "problem": _step_out(problem) if problem else None,
+        "pending": _step_out(p) if p else None,
+        "steps": [_step_out(r) for r in rows],
+        "chain": [_step_out(r) for r in c],
+        "solved": _solved(sid),
+    }
+
+
+def create_session(student_name: str, language: str, problem_id: str | None) -> dict:
+    sid = uuid.uuid4().hex[:12]
+    t = now()
+    db.execute("INSERT INTO sessions(id,student_name,language,created_at,updated_at) VALUES (?,?,?,?,?)",
+               (sid, student_name.strip() or "Student", language, t, t))
+    out: dict[str, Any] = {}
+    if problem_id:
+        prob = next((p for p in PRACTICE_PROBLEMS if p["id"] == problem_id), None)
+        if not prob:
+            raise WorkflowError("unknown problem", 404)
+        # selected problems are given, not spoken; they go through the same equation parser
+        from .parser import parse_utterance as pu
+        sym = prob["expression"]
+        res = pu(prob["expression"])
+        sym_s = res.expression_sym or sym
+        db.execute(
+            """INSERT INTO steps(session_id,idx,kind,state,source,language,expr_sym,expr_display,in_chain,
+               created_at,confirmed_at,verification,confirmed_transcript) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (sid, 0, "problem", "confirmed", "selected", language, sym_s,
+             res.expression_display or prob["expression"], 1, t, t, "verified", prob["expression"]))
+        out["spoken"] = fb.say("problem_set", language, expr=fb.spoken_expr(
+            res.expression_display or prob["expression"], language))
+    st = session_state(sid)
+    st["say"] = out.get("spoken")
+    return st
+
+
+def _prev_chain_sym(sid: str) -> str | None:
+    c = chain(sid)
+    return c[-1]["expr_sym"] if c else None
+
+
+def submit_utterance(sid: str, text: str, language: str | None, engine: str | None,
+                     confidence: float | None, source: str = "speech") -> dict:
+    s = get_session(sid)
+    if s["status"] == "submitted":
+        raise WorkflowError("session already submitted", 409)
+    lang = language or s["language"]
+    text = (text or "").strip()
+    if not text:
+        raise WorkflowError("empty transcript")
+    old = pending(sid)
+    correction = None
+    replaces = None
+    if old:
+        db.execute("UPDATE steps SET state='superseded' WHERE id=?", (old["id"],))
+        replaces = old["id"]
+        correction = text
+    res = parse_utterance(text)
+    prev = _prev_chain_sym(sid)
+    d = res.to_dict()
+    kind, sym, disp, op_json = None, None, None, None
+    say_text: str
+    if res.kind == "equation":
+        kind = "problem" if prev is None else "rewrite"
+        sym, disp = res.expression_sym, res.expression_display
+        say_text = fb.say("readback_eq", lang, expr=fb.spoken_expr(disp, lang))
+    elif res.kind == "claimed_step":
+        if prev is None:
+            return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("need_equation", lang), replaces=replaces, correction=correction)
+        kind = "rewrite"
+        sym, disp = res.expression_sym, res.expression_display
+        op_json = json.dumps(res.operation)
+        say_text = fb.say("readback_eq", lang, expr=fb.spoken_expr(disp, lang))
+    elif res.kind == "operation":
+        if prev is None:
+            raise_msg = fb.say("need_equation", lang)
+            return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=raw_unknown(lang, raise_msg), replaces=replaces, correction=correction)
+        try:
+            sym, disp = apply_operation(prev, res.operation["op"], res.operation["operand_sym"])
+        except MathParseError:
+            return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("unrecognised", lang), replaces=replaces, correction=correction)
+        kind = "operation"
+        op_json = json.dumps(res.operation)
+        say_text = fb.say("readback_op", lang, op=fb.op_name(res.operation["op"], lang),
+                          n=res.operation["operand_display"], expr=fb.spoken_expr(disp, lang))
+    elif res.kind == "expression":
+        return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("need_equation", lang), replaces=replaces, correction=correction)
+    else:
+        return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("unrecognised", lang), replaces=replaces, correction=correction)
+
+    asr_low = confidence is not None and confidence < 0.6
+    if asr_low and not res.notes:
+        d["notes"].append("low_asr_confidence")
+        d["needs_attention"] = True
+    sid_step = db.execute(
+        """INSERT INTO steps(session_id,idx,kind,state,source,raw_transcript,correction_transcript,asr_engine,
+           asr_confidence,language,expr_sym,expr_display,operation_json,parse_json,replaces_id,created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (sid, None, kind, "pending", source, text, correction, engine, confidence, lang, sym, disp,
+         op_json, json.dumps(d), replaces, now()))
+    db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now(), sid))
+    st = session_state(sid)
+    st["say"] = say_text
+    st["needs_attention"] = d["needs_attention"]
+    return st
+
+
+def raw_unknown(lang: str, msg: str) -> str:
+    return msg
+
+
+def _no_interpretation(sid, text, lang, engine, confidence, parse_dict, raw_say, replaces, correction):
+    """Record the utterance for audit but do not create a pending interpretation."""
+    db.execute(
+        """INSERT INTO steps(session_id,idx,kind,state,source,raw_transcript,correction_transcript,asr_engine,
+           asr_confidence,language,parse_json,replaces_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (sid, None, "unparsed", "superseded", "speech", text, correction, engine, confidence, lang,
+         json.dumps(parse_dict), replaces, now()))
+    st = session_state(sid)
+    st["say"] = raw_say
+    st["unrecognised"] = True
+    return st
+
+
+def confirm(sid: str, decision: str | None, spoken: str | None) -> dict:
+    s = get_session(sid)
+    lang = s["language"]
+    p = pending(sid)
+    if not p:
+        raise WorkflowError("nothing is waiting for confirmation", 409)
+    if decision is None:
+        decision = parse_confirmation(spoken or "")
+    if decision not in ("yes", "no"):
+        st = session_state(sid)
+        st["say"] = fb.say("readback_eq", lang, expr=fb.spoken_expr(p["expr_display"] or "", lang))
+        st["unclear_confirmation"] = True
+        return st
+    if decision == "no":
+        db.execute("UPDATE steps SET state='superseded' WHERE id=?", (p["id"],))
+        st = session_state(sid)
+        st["say"] = fb.say("retry_prompt", lang)
+        return st
+
+    prev_sym = _prev_chain_sym(sid)
+    t = now()
+    confirmed_text = p["correction_transcript"] or p["raw_transcript"]
+    if p["kind"] == "problem" or prev_sym is None:
+        idx = 0
+        db.execute("UPDATE steps SET state='confirmed',idx=?,confirmed_transcript=?,confirmed_at=?,"
+                   "verification='verified',in_chain=1 WHERE id=?", (idx, confirmed_text, t, p["id"]))
+        st = session_state(sid)
+        st["say"] = fb.say("problem_set", lang, expr=fb.spoken_expr(p["expr_display"], lang))
+        return st
+
+    c = chain(sid)
+    earlier = [r["expr_sym"] for r in c[:-1]]
+    result = None
+    operation = _loads(p["operation_json"])
+    if operation:
+        try:
+            expected_sym, expected_display = apply_operation(prev_sym, operation["op"], operation["operand_sym"])
+            from .verifier import equivalent
+            ok, evidence = equivalent(expected_sym, p["expr_sym"])
+            if not ok:
+                result = {
+                    "status": "invalid",
+                    "category": "claim_mismatch",
+                    "evidence": {
+                        "operation": operation,
+                        "operation_expected": expected_sym,
+                        "operation_expected_display": expected_display,
+                        "claimed": p["expr_sym"],
+                        "claimed_display": p["expr_display"],
+                    },
+                    "is_solution": False,
+                }
+        except MathParseError:
+            pass
+    if result is None:
+        result = check_step(prev_sym, p["expr_sym"], earlier, c[0]["expr_sym"])
+    idx = len(c)
+    status, cat = result["status"], result["category"]
+    hint = None
+    in_chain = 1
+    if status == "invalid":
+        hint_key = fb.HINT_KEYS.get(cat, "inv_not_equivalent")
+        if cat == "claim_mismatch":
+            hint = fb.say(
+                hint_key,
+                lang,
+                expected=result["evidence"]["operation_expected_display"],
+                claimed=result["evidence"]["claimed_display"],
+            )
+        else:
+            hint = fb.say(hint_key, lang)
+        in_chain = 0
+    elif status == "warning":
+        hint = fb.say("warn_no_progress" if cat == "no_progress" else "warn_revisit", lang)
+        in_chain = 0  # not progress; kept in the record but does not extend the chain
+    db.execute(
+        """UPDATE steps SET state='confirmed',idx=?,confirmed_transcript=?,confirmed_at=?,verification=?,
+           error_category=?,hint=?,evidence_json=?,in_chain=? WHERE id=?""",
+        (idx, confirmed_text, t, status, cat, hint, json.dumps(result["evidence"]), in_chain, p["id"]))
+    st = session_state(sid)
+    if status == "verified":
+        key = "solved" if result["is_solution"] else "verified"
+        st["say"] = fb.say(key, lang, expr=fb.spoken_expr(p["expr_display"], lang))
+    else:
+        st["say"] = hint
+    st["last_result"] = {"status": status, "category": cat, "evidence": result["evidence"]}
+    return st
+
+
+def undo(sid: str) -> dict:
+    s = get_session(sid)
+    if s["status"] == "submitted":
+        raise WorkflowError("session already submitted", 409)
+    c = chain(sid)
+    if len(c) <= 1:
+        raise WorkflowError("nothing to undo", 409)
+    # Undo hides the step from the chain but keeps it in the audit record.
+    db.execute("UPDATE steps SET in_chain=0, state='superseded' WHERE id=?", (c[-1]["id"],))
+    return session_state(sid)
+
+
+def submit_session(sid: str) -> dict:
+    s = get_session(sid)
+    if not chain(sid):
+        raise WorkflowError("nothing to submit", 409)
+    db.execute("UPDATE sessions SET status='submitted', submitted_at=? WHERE id=?", (now(), sid))
+    return session_state(sid)
