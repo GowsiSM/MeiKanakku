@@ -59,6 +59,8 @@ const S = {
   interpreted: { en: "Interpreted expression", ta: "புரிந்த கணிதம்", hi: "समझा गया गणित" },
   settingsTitle: { en: "Settings & accessibility", ta: "அமைப்புகள் & அணுகல்தன்மை", hi: "सेटिंग्स और सुगम्यता" },
   speakFeedback: { en: "Speak feedback aloud", ta: "பதிலை உரக்கச் சொல்", hi: "जवाब बोलकर सुनाएँ" },
+  eyesClosed: { en: "Eyes-closed mode (dim screen)", ta: "திரை மங்கும் குரல் பயன்முறை", hi: "स्क्रीन मंद करने वाला ऑडियो मोड" },
+  soundFeedback: { en: "Listening and result sounds", ta: "கேட்கும் மற்றும் முடிவு ஒலிகள்", hi: "सुनने और परिणाम की ध्वनियाँ" },
   highContrast: { en: "High contrast", ta: "அதிக மாறுபாடு", hi: "उच्च कंट्रास्ट" },
   textSize: { en: "Text and equation size", ta: "எழுத்து & சமன்பாடு அளவு", hi: "अक्षर और समीकरण का आकार" },
   asrMode: { en: "Speech recognition", ta: "பேச்சு அறிதல்", hi: "वाक् पहचान" },

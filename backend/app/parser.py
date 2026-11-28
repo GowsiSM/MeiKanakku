@@ -9,6 +9,7 @@ student to confirm before any verification happens.
 from __future__ import annotations
 
 import re
+from difflib import get_close_matches
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,6 +54,7 @@ class ParseResult:
     notes: list[str] = field(default_factory=list)
     confidence: float = 0.0
     tokens: list[str] = field(default_factory=list)
+    token_details: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -67,8 +69,9 @@ class ParseResult:
             "kind": self.kind, "ok": self.ok, "expression_sym": self.expression_sym,
             "expression_display": self.expression_display, "operation": self.operation,
             "uncertain": self.uncertain, "unknown_tokens": self.unknown_tokens,
-            "notes": self.notes, "confidence": round(self.confidence, 2),
+            "notes": self.notes,             "confidence": round(self.confidence, 2),
             "needs_attention": self.needs_attention, "tokens": self.tokens,
+            "token_details": self.token_details,
         }
 
 
@@ -121,7 +124,15 @@ def tokenize(text: str) -> tuple[list[Tok], list[dict], list[str]]:
                 if m:
                     t = _lookup(m[0])
                     if t:
+                        t.raw = w
                         uncertain.append({"heard": w, "assumed": m[0]})
+            elif t is None and process is None and w.isascii() and len(w) >= 4:
+                matches = get_close_matches(w, FUZZY_VOCAB, n=1, cutoff=0.82)
+                if matches:
+                    t = _lookup(matches[0])
+                    if t:
+                        t.raw = w
+                        uncertain.append({"heard": w, "assumed": matches[0]})
             if t is None:
                 unknown.append(w)
                 t = Tok("UNK", None, w)
@@ -219,6 +230,50 @@ def _confidence(res: ParseResult) -> float:
     return max(0.05, c)
 
 
+def _token_details(toks: list[Tok], uncertain: list[dict]) -> list[dict[str, Any]]:
+    doubtful = {item["heard"] for item in uncertain}
+    assumed = {item["heard"]: item["assumed"] for item in uncertain}
+    out = []
+    for index, token in enumerate(toks):
+        raw = token.raw
+        if token.kind == "FILL" or (token.kind == "SIDE" and index > 0 and toks[index - 1].kind == "SIDE"):
+            continue
+        language_word = assumed.get(raw, raw).lower()
+        if any("\u0b80" <= char <= "\u0bff" for char in language_word):
+            language = "Tamil"
+        elif any("\u0900" <= char <= "\u097f" for char in language_word):
+            language = "Hindi"
+        elif language_word in L.TANGLISH_WORDS:
+            language = "Tamil"
+        elif language_word in L.HINDI_LATIN_WORDS:
+            language = "Hindi"
+        elif raw.isascii() and raw.isalpha():
+            language = "English"
+        else:
+            language = "symbol" if not raw.isalpha() else "unknown"
+        if token.kind == "NUM":
+            normalized = _num(token.value)
+        elif token.kind == "OP":
+            normalized = OP_SYM[token.value[0]]
+        elif token.kind == "EQ":
+            normalized = "="
+        elif token.kind == "POW":
+            normalized = f"^{token.value}"
+        elif token.kind == "SIDE":
+            normalized = "both sides"
+        elif token.kind in ("VAR",):
+            normalized = str(token.value)
+        else:
+            normalized = raw
+        out.append({
+            "heard": raw,
+            "normalized": normalized,
+            "language": language,
+            "doubtful": raw in doubtful,
+        })
+    return out
+
+
 def parse_utterance(text: str) -> ParseResult:
     split_parts = re.split(
         r"\s*(?:,\s*)?(?:so|therefore|thus|which gives|and gives|அதனால்|எனவே)\s*,?\s*",
@@ -239,13 +294,15 @@ def parse_utterance(text: str) -> ParseResult:
                 unknown_tokens=operation.unknown_tokens + claimed.unknown_tokens,
                 notes=operation.notes + claimed.notes,
                 tokens=operation.tokens + claimed.tokens,
+                token_details=operation.token_details + claimed.token_details,
             )
             res.confidence = _confidence(res)
             return res
     toks, uncertain, unknown = tokenize(text or "")
     toks = merge_numbers(toks)
     res = ParseResult(uncertain=uncertain, unknown_tokens=unknown,
-                      tokens=[f"{t.kind}:{t.value if t.value is not None else t.raw}" for t in toks])
+                      tokens=[f"{t.kind}:{t.value if t.value is not None else t.raw}" for t in toks],
+                      token_details=_token_details(toks, uncertain))
     has_side = any(t.kind == "SIDE" for t in toks)
     core = [t for t in toks if t.kind not in ("FILL", "SIDE", "UNK")]
     eqs = [i for i, t in enumerate(core) if t.kind == "EQ"]
@@ -274,6 +331,7 @@ def parse_utterance(text: str) -> ParseResult:
                         res.uncertain += operation.uncertain + claimed.uncertain
                         res.unknown_tokens += operation.unknown_tokens + claimed.unknown_tokens
                         res.notes += operation.notes + claimed.notes
+                        res.token_details += operation.token_details + claimed.token_details
                         res.confidence = _confidence(res)
             return res
         res.kind, res.expression_sym, res.expression_display = "equation", sym, f"{ld} = {rd}"
@@ -307,6 +365,50 @@ def parse_utterance(text: str) -> ParseResult:
                 res.kind, res.expression_sym, res.expression_display = "expression", s, d
     res.confidence = _confidence(res)
     return res
+
+
+def choose_hypothesis(texts: list[str], has_previous: bool) -> tuple[str, list[str] | None, list[str] | None]:
+    candidates = []
+    seen = set()
+    for index, text in enumerate(texts[:5]):
+        normalized = text.strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        parsed = parse_utterance(normalized)
+        expected = {"equation"} if not has_previous else {"equation", "operation", "claimed_step"}
+        score = parsed.confidence + (2.0 if parsed.kind in expected else -2.0)
+        if parsed.kind in {"equation", "operation", "claimed_step"}:
+            score += 2.0
+        if parsed.needs_attention:
+            score -= 1.0
+        score += 0.05 / (index + 1)
+        candidates.append((score, normalized, parsed))
+    if not candidates:
+        return texts[0] if texts else "", None, None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    best_score, best_text, best_parse = candidates[0]
+    alternatives = [
+        item for item in candidates[1:]
+        if best_score - item[0] <= 0.6
+        and item[2].kind == best_parse.kind
+        and item[2].expression_sym
+        and best_parse.expression_sym
+        and re.sub(r"\d+", "#", item[2].expression_sym) == re.sub(r"\d+", "#", best_parse.expression_sym)
+    ]
+    choices: list[str] = []
+    if alternatives:
+        expressions = [best_parse.expression_sym] + [item[2].expression_sym for item in alternatives]
+        number_lists = [re.findall(r"\d+(?:\.\d+)?", expression or "") for expression in expressions]
+        common = set(number_lists[0]).intersection(*(set(numbers) for numbers in number_lists[1:]))
+        for expression in expressions:
+            for number in re.findall(r"\d+(?:\.\d+)?", expression or ""):
+                if number not in common and number not in choices:
+                    choices.append(number)
+        if len(choices) < 2:
+            choices = []
+    hypotheses = [best_text, *(item[1] for item in alternatives)] if choices else None
+    return best_text, choices or None, hypotheses
 
 
 def parse_confirmation(text: str) -> str:

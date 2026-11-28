@@ -79,3 +79,47 @@ def test_teacher_pin(monkeypatch):
     monkeypatch.setenv("TEACHER_PIN", "1234")
     assert c.get("/api/teacher/insights").status_code == 401
     assert c.get("/api/teacher/insights", headers={"X-Teacher-Pin": "1234"}).status_code == 200
+
+def test_report_seal_detects_changed_record_and_checks_hmac(monkeypatch):
+    db.reset()
+    monkeypatch.setenv("REPORT_SIGNING_SECRET", "test-signing-key")
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    c.post(f"/api/sessions/{sid}/submit")
+    verified = c.get(f"/api/sessions/{sid}/verify").json()
+    assert verified["verified"] and verified["signed"] and verified["signature_valid"]
+    db.execute("UPDATE steps SET expr_display='tampered' WHERE session_id=?", (sid,))
+    changed = c.get(f"/api/sessions/{sid}/verify").json()
+    assert not changed["verified"] and changed["message"] == "The report records do not match the saved integrity seal."
+
+def test_practice_items_are_sympy_verified_and_custom_problem_starts():
+    db.reset()
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    practice = c.get(f"/api/sessions/{sid}/practice").json()
+    assert len(practice["items"]) == 3 and all(item["verified"] for item in practice["items"])
+    started = c.post("/api/sessions", json={
+        "student_name": "Asha", "language": "ta-en",
+        "problem_expression": practice["items"][0]["problem"],
+    }).json()
+    assert started["chain"][0]["expression_display"]
+    assert c.post("/api/sessions", json={"problem_expression": "x plus y"}).status_code == 422
+
+def test_utterance_alternatives_prompt_for_ambiguous_digit():
+    db.reset()
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    response = c.post(f"/api/sessions/{sid}/utterance", json={
+        "text": "x equals fourteen",
+        "alternatives": ["x equals fourteen", "x equals forty"],
+    }).json()
+    assert response["pending"]["expression_display"] == "x = 14"
+    assert response["pending"]["parse"]["digit_confirmation"]["choices"] == ["14", "40"]
+
+def test_consecutive_invalid_attempts_route_to_review_and_weekly_digest():
+    db.reset()
+    sid = c.post("/api/sessions", json={"student_name": "Asha", "problem_id": "p1"}).json()["session"]["id"]
+    say(sid, "x equals six")
+    say(sid, "x equals eight")
+    c.post(f"/api/sessions/{sid}/submit")
+    submissions = c.get("/api/teacher/submissions").json()
+    assert submissions[0]["needs_review"] and submissions[0]["consecutive_invalid_attempts"] == 2
+    digest = c.get("/api/teacher/digest").json()
+    assert digest["submission_count"] == 1 and digest["student_count"] == 1

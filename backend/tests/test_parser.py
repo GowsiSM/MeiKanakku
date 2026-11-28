@@ -1,5 +1,5 @@
 import pytest
-from app.parser import parse_utterance, parse_confirmation
+from app.parser import choose_hypothesis, parse_utterance, parse_confirmation
 
 @pytest.mark.parametrize("text", [
     "Two x plus four equals ten",
@@ -47,6 +47,20 @@ def test_missing_side_flags_for_confirmation():
 def test_unknown_word_is_flagged_not_dropped():
     r = parse_utterance("two x plus blorp equals ten")
     assert "blorp" in r.unknown_tokens and r.needs_attention
+
+def test_token_details_keep_language_and_uncertainty():
+    r = parse_utterance("Rendu x plus naaluu equals pathu")
+    chips = r.to_dict()["token_details"]
+    assert chips[0]["heard"] == "rendu" and chips[0]["normalized"] == "2"
+    assert chips[0]["language"] == "Tamil"
+    uncertain = next(chip for chip in chips if chip["heard"] == "naaluu")
+    assert uncertain["doubtful"] and uncertain["language"] == "Tamil"
+
+def test_hypothesis_scoring_flags_digit_ambiguity():
+    selected, choices, hypotheses = choose_hypothesis(["x equals fourteen", "x equals forty"], has_previous=True)
+    assert selected == "x equals fourteen"
+    assert choices == ["14", "40"]
+    assert hypotheses == ["x equals fourteen", "x equals forty"]
 
 def test_gibberish():
     assert parse_utterance("hello how are you").kind == "unknown"

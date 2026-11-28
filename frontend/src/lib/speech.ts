@@ -15,6 +15,31 @@ export function speak(text: string, lang: Lang, enabled = true): void {
 }
 export const stopSpeaking = () => { try { speechSynthesis.cancel(); } catch { /* noop */ } };
 
+export function playCue(kind: "listen" | "verified" | "retry"): void {
+  if (typeof window === "undefined") return;
+  const AudioContextCtor = window.AudioContext;
+  if (!AudioContextCtor) return;
+  try {
+    const context = new AudioContextCtor();
+    const notes = kind === "listen" ? [440] : kind === "verified" ? [523, 659] : [392, 330];
+    let offset = 0;
+    for (const frequency of notes) {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, context.currentTime + offset);
+      gain.gain.exponentialRampToValueAtTime(0.055, context.currentTime + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + offset + 0.13);
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.start(context.currentTime + offset);
+      oscillator.stop(context.currentTime + offset + 0.14);
+      offset += 0.12;
+    }
+    window.setTimeout(() => { void context.close(); }, offset * 1000 + 300);
+  } catch { /* audio cues are optional */ }
+}
+
 /* ---------- Web Speech API (browser ASR) ---------- */
 interface RecResult { transcript: string; confidence: number }
 type SR = {
@@ -30,7 +55,7 @@ const Ctor = (): (new () => SR) | null => {
 export const browserAsrSupported = () => typeof window !== "undefined" && !!Ctor();
 
 export type VoiceStatus = "idle" | "listening" | "processing";
-export interface Captured { text?: string; confidence?: number | null; blob?: Blob }
+export interface Captured { text?: string; confidence?: number | null; alternatives?: string[]; blob?: Blob }
 
 /** One recorder hook for both modes:
  *  - "browser": Web Speech API returns text + confidence.
@@ -56,7 +81,7 @@ export function useVoice(lang: Lang, mode: "browser" | "server", onCapture: (c: 
     stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null;
   }, []);
 
-  const startMeter = useCallback((s: MediaStream) => {
+  const startMeter = useCallback((s: MediaStream, onLevel?: (value: number) => void) => {
     try {
       const ac = new AudioContext(); ctx.current = ac;
       const an = ac.createAnalyser(); an.fftSize = 256;
@@ -65,7 +90,9 @@ export function useVoice(lang: Lang, mode: "browser" | "server", onCapture: (c: 
       const tick = () => {
         an.getByteTimeDomainData(buf);
         let sum = 0; for (const v of buf) sum += ((v - 128) / 128) ** 2;
-        setLevel(Math.min(1, Math.sqrt(sum / buf.length) * 4));
+        const value = Math.min(1, Math.sqrt(sum / buf.length) * 4);
+        setLevel(value);
+        onLevel?.(value);
         raf.current = requestAnimationFrame(tick);
       };
       tick();
@@ -77,7 +104,6 @@ export function useVoice(lang: Lang, mode: "browser" | "server", onCapture: (c: 
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch { setError("mic-denied"); return; }
-    startMeter(stream.current);
     if (mode === "server") {
       const chunks: Blob[] = [];
       const r = new MediaRecorder(stream.current);
@@ -89,19 +115,41 @@ export function useVoice(lang: Lang, mode: "browser" | "server", onCapture: (c: 
         setStatus("processing");
         cb.current({ blob: new Blob(chunks, { type: r.mimeType || "audio/webm" }) });
       };
+      const startedAt = Date.now();
+      let heardSpeech = false;
+      let quietSince = 0;
+      startMeter(stream.current, (value) => {
+        const now = Date.now();
+        if (now - startedAt < 350) return;
+        if (value >= 0.06) {
+          heardSpeech = true;
+          quietSince = 0;
+        } else if (heardSpeech) {
+          if (!quietSince) quietSince = now;
+          else if (now - quietSince >= 1300 && r.state === "recording") r.stop();
+        }
+      });
       r.start(); setStatus("listening");
       return;
     }
+    startMeter(stream.current);
     const C = Ctor();
     if (!C) { stopMeter(); setError("no-speech-api"); return; }
     const r = new C();
-    r.lang = SPEECH_LOCALE[lang]; r.interimResults = true; r.maxAlternatives = 1; r.continuous = false;
+    r.lang = SPEECH_LOCALE[lang]; r.interimResults = true; r.maxAlternatives = 3; r.continuous = false;
     let final = ""; let conf: number | null = null;
+    let alternatives: string[] = [];
     r.onresult = (e) => {
       let tmp = "";
       for (let i = 0; i < e.results.length; i++) {
-        const alt = e.results[i][0];
-        if (e.results[i].isFinal) { final += alt.transcript + " "; conf = alt.confidence ?? null; } else tmp += alt.transcript;
+        const result = e.results[i];
+        const options = Array.from(result);
+        const alt = options[0];
+        if (result.isFinal) {
+          final += alt.transcript + " ";
+          conf = alt.confidence ?? null;
+          alternatives = options.map((option) => option.transcript);
+        } else tmp += alt.transcript;
       }
       setInterim((final + tmp).trim());
     };
@@ -110,7 +158,7 @@ export function useVoice(lang: Lang, mode: "browser" | "server", onCapture: (c: 
       stopMeter();
       const text = final.trim();
       if (cancelled.current || !text) { setStatus("idle"); return; }
-      setStatus("processing"); cb.current({ text, confidence: conf });
+      setStatus("processing"); cb.current({ text, confidence: conf, alternatives });
     };
     rec.current = r; r.start(); setStatus("listening");
   }, [lang, mode, startMeter, stopMeter]);

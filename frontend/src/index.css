@@ -18,6 +18,9 @@
   --muted: 94 107 98;        /* #5E6B62  (AA on paper) */
   --line: 217 221 211;
   --text-scale: 1;
+  --motion-fast: 140ms;
+  --motion-standard: 240ms;
+  --motion-ease: cubic-bezier(.2,.7,.2,1);
 }
 html[data-contrast="high"] {
   --paper: 255 255 255; --surface: 255 255 255; --forest: 0 53 36; --sage: 232 240 232;
@@ -27,6 +30,8 @@ html { font-size: calc(16px * var(--text-scale)); }
 body { @apply bg-paper font-sans text-ink antialiased; -webkit-tap-highlight-color: transparent; }
 :lang(ta) { line-height: 1.7; }
 :lang(hi) { line-height: 1.65; }
+html[data-eyes-closed="true"] #root { filter: brightness(.12); }
+html[data-eyes-closed="true"] #root:focus-within { filter: brightness(.45); }
 
 #main:focus { outline: none; }
 :focus-visible { outline: 3px solid rgb(var(--forest)); outline-offset: 3px; border-radius: 6px; }
@@ -42,9 +47,64 @@ body { @apply bg-paper font-sans text-ink antialiased; -webkit-tap-highlight-col
   .btn-danger { @apply btn border border-error/50 bg-surface text-error hover:bg-error-soft; }
   .eq { @apply font-math text-eq text-ink; font-feature-settings: "tnum"; overflow-x: auto; white-space: nowrap; }
   .input { @apply min-h-[48px] w-full rounded-xl border border-line bg-surface px-4 text-base; }
-}
+    .token-chip { @apply rounded-xl border border-line bg-paper px-3 py-2 text-sm; animation: chip-arrive var(--motion-standard) var(--motion-ease) both; }
+    .token-chip-doubtful { @apply border-amber bg-amber-soft; animation: chip-arrive var(--motion-standard) var(--motion-ease) both, doubtful-pulse 1.6s ease-in-out infinite; }
+  }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-}
-@media print { .no-print { display: none !important; } body { background: white; } }
+  .journey-map { @apply relative overflow-hidden rounded-card border border-line bg-surface px-3 py-5; }
+  .journey-path { @apply absolute inset-x-4 top-1/2 h-12 w-[calc(100%-2rem)] -translate-y-1/2; }
+  .journey-path path { fill: none; stroke: rgb(var(--line)); stroke-width: 4; stroke-dasharray: 4 7; }
+  .journey-stations { @apply relative grid grid-cols-5 gap-1; }
+  .journey-stations li { @apply flex min-w-0 flex-col items-center gap-2 text-center text-xs font-semibold text-muted; }
+  .journey-stations li[aria-current="step"] { @apply text-forest; }
+  .journey-dot { @apply grid h-10 w-10 place-items-center rounded-full border-2 border-line bg-surface; }
+  .journey-current .journey-dot { @apply border-forest bg-sage; animation: station-glow 2s ease-in-out infinite; }
+  .hero-equation { @apply flex items-center justify-center gap-3 text-muted; }
+  .hero-wave { @apply flex h-8 items-center gap-1; }
+  .hero-wave i { @apply block w-1 rounded-full bg-verified; height: 7px; animation: wave-settle 800ms ease-in-out both; }
+  .hero-wave i:nth-child(2n) { animation-delay: 80ms; }
+  .hero-wave i:nth-child(3n) { animation-delay: 150ms; }
+  .hero-wave i:nth-child(4n) { animation-delay: 220ms; }
+  .hero-arrow { animation: arrow-fade 700ms ease both; }
+  .balance-scale { @apply relative grid min-h-32 grid-cols-[1fr_12px_1fr] items-end gap-1; }
+  .scale-beam { @apply absolute left-[8%] right-[8%] top-7 h-1 rounded-full bg-forest; }
+  .scale-joint { @apply absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-forest; }
+  .scale-pan { @apply relative z-10 mb-5 flex min-h-12 items-center justify-center rounded-b-2xl border-x-2 border-b-2 border-forest bg-sage/60 px-2 text-center text-lg; }
+  .scale-pan::before { content: ""; @apply absolute -top-5 h-5 w-px bg-forest; }
+  .scale-pan-left { @apply col-start-1; }
+  .scale-pan-right { @apply col-start-3; }
+  .scale-stand { @apply absolute bottom-0 left-1/2 h-12 w-0 -translate-x-1/2 border-l-[18px] border-r-[18px] border-b-[0] border-t-[48px] border-l-transparent border-r-transparent border-t-forest; }
+  .scale-pan-error { @apply border-error bg-error-soft text-error; }
+  .scale-tilt-left { animation: tilt-left 420ms var(--motion-ease) both; }
+  .scale-tilt-right { animation: tilt-right 420ms var(--motion-ease) both; }
+  .term-motion { animation: term-cross 650ms var(--motion-ease) both; }
+  .loading-card { @apply p-4; }
+  .loading-line { @apply block h-3 rounded-full bg-sage; animation: loading-shimmer 1.4s ease-in-out infinite alternate; }
+  .empty-illustration { @apply grid h-14 w-14 place-items-center rounded-full bg-sage text-forest; }
+  .icon-motion:hover svg, .icon-motion:focus-visible svg { transform: translateX(2px); }
+  .icon-motion svg { transition: transform var(--motion-fast) var(--motion-ease); }
+  .nav-item { position: relative; }
+  .nav-item[aria-current="page"]::before { content: ""; position: absolute; background: rgb(var(--forest)); border-radius: 999px; transition: transform var(--motion-standard) var(--motion-ease); }
+  .nav-sidebar .nav-item[aria-current="page"]::before { left: 0; top: 20%; bottom: 20%; width: 3px; }
+  .nav-bottom .nav-item[aria-current="page"]::before { left: 25%; right: 25%; bottom: 2px; height: 2px; }
+
+  @keyframes chip-arrive { from { opacity: 0; transform: translateY(5px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+  @keyframes doubtful-pulse { 50% { box-shadow: 0 0 0 3px rgb(var(--amber) / .16); } }
+  @keyframes station-glow { 50% { box-shadow: 0 0 0 5px rgb(var(--forest) / .12); } }
+  @keyframes wave-settle { 0% { height: 23px; } 100% { height: 7px; } }
+  @keyframes arrow-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes tilt-left { to { transform: rotate(7deg); } }
+  @keyframes tilt-right { to { transform: rotate(-7deg); } }
+  @keyframes term-cross { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: translateX(0); } }
+  @keyframes loading-shimmer { from { opacity: .5; } to { opacity: 1; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  }
+  @media (max-width: 440px) {
+    .journey-map { @apply px-1; }
+    .journey-stations li { @apply text-[10px]; }
+    .journey-dot { @apply h-8 w-8; }
+    .scale-pan { @apply px-1 text-base; }
+  }
+  @media print { .no-print { display: none !important; } body { background: white; } }

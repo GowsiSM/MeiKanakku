@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import katex from "katex";
 import { Icon } from "./Icon";
 import { t, type UiLang } from "../lib/i18n";
 import type { Verification } from "../lib/types";
@@ -19,11 +20,45 @@ export function StatusBadge({ v, ui }: { v: Verification | "pending"; ui: UiLang
   );
 }
 
+export function LoadingState({ label }: { label: string }) {
+  return (
+    <div role="status" aria-busy="true" className="mt-6 grid gap-3">
+      <span className="sr-only-live">{label}</span>
+      {[0, 1, 2].map((item) => <div key={item} className="card loading-card" aria-hidden="true">
+        <span className="loading-line w-1/3" />
+        <span className="loading-line mt-3 w-4/5" />
+        <span className="loading-line mt-2 w-1/2" />
+      </div>)}
+    </div>
+  );
+}
+
+export function EmptyState({ title, detail }: { title: string; detail?: string }) {
+  return (
+    <div className="card mt-5 grid justify-items-center gap-2 p-6 text-center">
+      <span className="empty-illustration" aria-hidden="true"><Icon n="history" size={26} /></span>
+      <p className="font-semibold">{title}</p>
+      {detail && <p className="max-w-sm text-sm text-muted">{detail}</p>}
+    </div>
+  );
+}
+
 /** Mathematical expression with a spoken-friendly accessible name. */
 export function Equation({ children, label, className = "" }: { children: ReactNode; label?: string; className?: string }) {
+  const rendered = useMemo(() => {
+    if (typeof children !== "string" || !children) return null;
+    const tex = children
+      .replace(/−/g, "-")
+      .replace(/×/g, "\\times ")
+      .replace(/÷/g, "\\div ")
+      .replace(/\^(\d+)/g, "^{$1}")
+      .replace(/\*/g, "\\cdot ")
+      .replace(/(\d+)\s*\/\s*(\d+)/g, "\\frac{$1}{$2}");
+    return katex.renderToString(tex, { throwOnError: false, output: "htmlAndMathml", strict: "ignore" });
+  }, [children]);
   return (
     <p className={`eq ${className}`} lang="en" role="math" aria-label={label}>
-      {children}
+      {rendered ? <span dangerouslySetInnerHTML={{ __html: rendered }} /> : children}
     </p>
   );
 }

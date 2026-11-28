@@ -17,7 +17,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  submitted_at TEXT
+  submitted_at TEXT,
+  report_head TEXT,
+  report_signature TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,6 +60,12 @@ def conn() -> sqlite3.Connection:
         _conn = sqlite3.connect(path, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        columns = {row["name"] for row in _conn.execute("PRAGMA table_info(sessions)")}
+        if "report_head" not in columns:
+            _conn.execute("ALTER TABLE sessions ADD COLUMN report_head TEXT")
+        if "report_signature" not in columns:
+            _conn.execute("ALTER TABLE sessions ADD COLUMN report_signature TEXT")
+        _conn.commit()
     return _conn
 
 

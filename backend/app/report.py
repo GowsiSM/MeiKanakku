@@ -8,7 +8,7 @@ import json
 import os
 from collections import Counter
 
-from . import service
+from . import db, service
 
 CATEGORY_LABEL = {
     "one_side_only": "Operation applied to one side only",
@@ -41,6 +41,10 @@ def build_report(sid: str) -> dict:
             "operation": s["operation"], "state": s["state"], "verification": s["verification"],
             "error_category": s["error_category"], "hint": s["hint"], "evidence": s["evidence"],
             "asr_engine": s["asr_engine"], "asr_confidence": s["asr_confidence"],
+            "language": s["language"] or st["session"]["language"],
+            "asr_hypotheses": (s["parse"] or {}).get("asr_hypotheses", []),
+            "selected_hypothesis": (s["parse"] or {}).get("selected_hypothesis"),
+            "digit_confirmation": (s["parse"] or {}).get("digit_confirmation"),
             "in_solution_chain": s["in_chain"],
         }
         records.append(rec)
@@ -55,7 +59,11 @@ def build_report(sid: str) -> dict:
         chain.append(current)
         previous = current
     secret = os.getenv("REPORT_SIGNING_SECRET", "")
-    signature = hmac.new(secret.encode("utf-8"), previous.encode("ascii"), hashlib.sha256).hexdigest() if secret else None
+    seal = db.one("SELECT report_head, report_signature FROM sessions WHERE id=?", (sid,))
+    sealed = bool(seal and seal["report_head"])
+    signature = seal["report_signature"] if sealed else None
+    if not sealed and secret:
+        signature = hmac.new(secret.encode("utf-8"), previous.encode("ascii"), hashlib.sha256).hexdigest()
     return {
         "session": st["session"],
         "problem": st["problem"]["expression_display"] if st["problem"] else None,
@@ -70,10 +78,51 @@ def build_report(sid: str) -> dict:
             "algorithm": "sha256",
             "hash_chain": chain,
             "head": previous,
+            "sealed_head": seal["report_head"] if seal else None,
             "signature": signature,
-            "signed": bool(signature),
+            "signed": bool(signature and sealed),
+            "sealed": sealed,
         },
         "note": "Raw ASR transcripts are immutable. Corrections are stored as separate records; no step is silently altered.",
+    }
+
+
+def verify_integrity(sid: str) -> dict:
+    rep = build_report(sid)
+    integrity = rep["integrity"]
+    chain = integrity["hash_chain"]
+    chain_matches = len(chain) == len(rep["records"]) and (
+        chain[-1] if chain else "0" * 64
+    ) == integrity["head"]
+    sealed = integrity["sealed"]
+    head_matches = sealed and hmac.compare_digest(integrity["head"], integrity["sealed_head"])
+    signature = integrity["signature"] if sealed else None
+    secret = os.getenv("REPORT_SIGNING_SECRET", "")
+    signature_valid = None
+    if signature and secret:
+        expected = hmac.new(secret.encode("utf-8"), integrity["sealed_head"].encode("ascii"), hashlib.sha256).hexdigest()
+        signature_valid = hmac.compare_digest(expected, signature)
+    verified = bool(chain_matches and head_matches and (not signature or signature_valid is True))
+    if not sealed:
+        message = "This report has not been sealed by submission."
+    elif not head_matches:
+        message = "The report records do not match the saved integrity seal."
+    elif signature and not secret:
+        message = "The saved HMAC signature cannot be checked because the signing key is not configured."
+    elif signature_valid is False:
+        message = "The HMAC signature is invalid."
+    elif signature:
+        message = "Verified: report records match the saved seal and HMAC signature."
+    else:
+        message = "Verified against the saved hash-chain head; this report is not HMAC-signed."
+    return {
+        "verified": verified,
+        "sealed": sealed,
+        "signed": bool(signature),
+        "signature_valid": signature_valid,
+        "head": integrity["head"],
+        "sealed_head": integrity["sealed_head"],
+        "message": message,
     }
 
 

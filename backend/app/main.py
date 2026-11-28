@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from typing import Literal
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,7 +11,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import asr, db, report, service
+from . import asr, db, practice, report, service
 from .lexicon import PRACTICE_PROBLEMS
 from .parser import parse_utterance
 
@@ -40,6 +41,7 @@ class NewSession(BaseModel):
     student_name: str = Field(default="Student", max_length=80)
     language: Lang = "en"
     problem_id: str | None = None
+    problem_expression: str | None = Field(default=None, max_length=120)
 
 
 class Utterance(BaseModel):
@@ -48,6 +50,7 @@ class Utterance(BaseModel):
     engine: str | None = "browser"
     confidence: float | None = Field(default=None, ge=0, le=1)
     source: Literal["speech", "typed"] = "speech"
+    alternatives: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=5)
 
 
 class Confirm(BaseModel):
@@ -77,7 +80,9 @@ def parse(body: ParseIn):
 
 @app.post("/api/sessions")
 def new_session(body: NewSession):
-    return service.create_session(body.student_name, body.language, body.problem_id)
+    if body.problem_id and body.problem_expression:
+        raise HTTPException(422, "choose a practice problem or provide an expression, not both")
+    return service.create_session(body.student_name, body.language, body.problem_id, body.problem_expression)
 
 
 @app.get("/api/sessions/{sid}")
@@ -87,7 +92,9 @@ def get_session(sid: str):
 
 @app.post("/api/sessions/{sid}/utterance")
 def utterance(sid: str, body: Utterance):
-    return service.submit_utterance(sid, body.text, body.language, body.engine, body.confidence, body.source)
+    return service.submit_utterance(
+        sid, body.text, body.language, body.engine, body.confidence, body.source, body.alternatives or None
+    )
 
 
 @app.post("/api/transcribe")
@@ -139,6 +146,20 @@ def get_report(sid: str):
     return report.build_report(sid)
 
 
+@app.get("/api/sessions/{sid}/verify")
+def verify_report(sid: str):
+    service.get_session(sid)
+    return report.verify_integrity(sid)
+
+
+@app.get("/api/sessions/{sid}/practice")
+def practice_from_report(sid: str):
+    service.get_session(sid)
+    rep = report.build_report(sid)
+    category = (rep["first_invalid_step"] or {}).get("error_category") or "one_side_only"
+    return practice.generate(category, sid)
+
+
 @app.get("/api/sessions/{sid}/report.html", response_class=HTMLResponse)
 def get_report_html(sid: str):
     service.get_session(sid)
@@ -182,11 +203,23 @@ def teacher_submissions():
     for s in rows:
         rep = report.build_report(s["id"])
         fi = rep["first_invalid_step"]
+        consecutive_invalid = 0
+        recent_steps = db.query(
+            "SELECT state,verification FROM steps WHERE session_id=? ORDER BY id DESC", (s["id"],)
+        )
+        for step in recent_steps:
+            if step["state"] != "confirmed":
+                continue
+            if step["verification"] == "invalid":
+                consecutive_invalid += 1
+            else:
+                break
         out.append({"id": s["id"], "student_name": s["student_name"], "language": s["language"],
                     "submitted_at": s["submitted_at"], "problem": rep["problem"], "solved": rep["solved"],
                     "valid_steps": rep["valid_steps"], "invalid_attempts": rep["invalid_attempts"],
                     "first_error_category": fi["error_category"] if fi else None,
-                    "needs_review": bool(fi) or not rep["solved"]})
+                    "consecutive_invalid_attempts": consecutive_invalid,
+                    "needs_review": consecutive_invalid >= 2 or bool(fi) or not rep["solved"]})
     return out
 
 
@@ -219,4 +252,26 @@ def teacher_insights():
             "correction_attempts": db.one("SELECT COUNT(*) AS c FROM steps WHERE correction_transcript IS NOT NULL")["c"],
             "invalid_attempts": db.one("SELECT COUNT(*) AS c FROM steps WHERE verification='invalid'")["c"],
         },
+    }
+
+
+@app.get("/api/teacher/digest", dependencies=[Depends(teacher_only)])
+def teacher_weekly_digest():
+    since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
+    rows = db.query(
+        "SELECT id,student_name FROM sessions WHERE status='submitted' AND submitted_at>=? ORDER BY submitted_at DESC",
+        (since,),
+    )
+    categories: Counter[str] = Counter()
+    for row in rows:
+        categories.update(report.build_report(row["id"])["error_categories"])
+    return {
+        "period_days": 7,
+        "submission_count": len(rows),
+        "student_count": len({row["student_name"] for row in rows}),
+        "error_patterns": [
+            {"category": category, "label": report.CATEGORY_LABEL.get(category, category), "count": count}
+            for category, count in categories.most_common()
+        ],
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { StatusBadge } from "../components/ui";
+import { EmptyState, LoadingState, StatusBadge } from "../components/ui";
 import { api, setTeacherPin } from "../lib/api";
 import { useSettings } from "../lib/settings";
 import { ERROR_LABEL, LANG_LABEL, t } from "../lib/i18n";
-import type { Insights, Submission } from "../lib/types";
+import type { Insights, Submission, WeeklyDigest } from "../lib/types";
 
 function Gate({ onOk }: { onOk: () => void }) {
   const { ui } = useSettings();
@@ -42,7 +42,19 @@ export function TeacherOverview() {
   const { ui } = useSettings();
   const [ins, setIns] = useState<Insights | null>(null);
   const [subs, setSubs] = useState<Submission[]>([]);
-  useEffect(() => { api.teacherInsights().then(setIns); api.teacherSubmissions().then(setSubs); }, []);
+  const [digest, setDigest] = useState<WeeklyDigest | null>(null);
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    Promise.all([api.teacherInsights(), api.teacherSubmissions(), api.teacherDigest()])
+      .then(([insights, submissions, weekly]) => {
+        setIns(insights); setSubs(submissions); setDigest(weekly);
+      })
+      .catch((e) => setErr((e as Error).message))
+      .finally(() => setLoading(false));
+  }, []);
+  if (loading) return <LoadingState label="Loading teacher dashboard" />;
+  if (err) return <p role="alert" className="mt-4 rounded-lg bg-error-soft p-3 text-error">{err}</p>;
   const max = Math.max(1, ...(ins?.error_patterns.map((p) => p.count) ?? [1]));
   return (
     <div className="pt-4">
@@ -56,12 +68,24 @@ export function TeacherOverview() {
         <section aria-labelledby="rs"><h2 id="rs" className="eyebrow mb-2">{t("needsReview", ui)}</h2><SubmissionList subs={subs.filter((s) => s.needs_review).slice(0, 5)} /></section>
         <section aria-labelledby="ep"><h2 id="ep" className="eyebrow mb-2">{t("patterns", ui)}</h2><Patterns ins={ins} max={max} /></section>
       </div>
+      <section className="card mt-8 p-5" aria-labelledby="weekly-digest">
+        <h2 id="weekly-digest" className="font-semibold">Last 7 days · teacher digest</h2>
+        <p className="mt-1 text-sm text-muted">
+          {digest ? `${digest.submission_count} submissions from ${digest.student_count} students` : "Loading weekly summary…"}
+        </p>
+        {digest && (digest.error_patterns.length ? <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+          {digest.error_patterns.map((p) => <li key={p.category} className="rounded-lg bg-paper p-3 text-sm">
+            <span className="font-semibold">{p.count}</span> {p.label}
+          </li>)}
+        </ul> : <p className="mt-3 text-sm text-muted">No recorded errors in this period.</p>)}
+        <p className="mt-3 text-xs text-muted">Generated when this dashboard is opened; summaries come from recorded verification categories.</p>
+      </section>
     </div>
   );
 }
 
 function Patterns({ ins, max }: { ins: Insights | null; max: number }) {
-  if (!ins?.error_patterns.length) return <p className="text-muted">—</p>;
+  if (!ins?.error_patterns.length) return <EmptyState title="No error patterns yet" detail="Patterns appear after students submit their work." />;
   return (
     <ul className="grid gap-3">
       {ins.error_patterns.map((p) => (
@@ -77,7 +101,10 @@ function Patterns({ ins, max }: { ins: Insights | null; max: number }) {
 export function TeacherPatterns() {
   const { ui } = useSettings();
   const [ins, setIns] = useState<Insights | null>(null);
-  useEffect(() => { api.teacherInsights().then(setIns); }, []);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.teacherInsights().then(setIns).catch((e) => setErr((e as Error).message)); }, []);
+  if (err) return <p role="alert" className="mt-4 text-error">{err}</p>;
+  if (!ins) return <LoadingState label="Loading teacher error patterns" />;
   return (<div className="mx-auto max-w-2xl pt-4"><h1 className="mb-4 text-2xl font-bold text-forest">{t("patterns", ui)}</h1>
     <Patterns ins={ins} max={Math.max(1, ...(ins?.error_patterns.map((p) => p.count) ?? [1]))} /></div>);
 }
@@ -106,7 +133,10 @@ function SubmissionList({ subs }: { subs: Submission[] }) {
 export function TeacherSubmissions() {
   const { ui } = useSettings();
   const [subs, setSubs] = useState<Submission[] | null>(null);
-  useEffect(() => { api.teacherSubmissions().then(setSubs); }, []);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.teacherSubmissions().then(setSubs).catch((e) => setErr((e as Error).message)); }, []);
   return (<div className="mx-auto max-w-3xl pt-4"><h1 className="mb-4 text-2xl font-bold text-forest">{t("submissions", ui)}</h1>
-    {subs && <SubmissionList subs={subs} />}</div>);
+    {err && <p role="alert" className="mb-3 text-error">{err}</p>}
+    {!subs && !err && <LoadingState label="Loading student submissions" />}
+    {subs && (subs.length ? <SubmissionList subs={subs} /> : <EmptyState title="No submissions yet" />)}</div>);
 }

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Equation, StatusBadge, spokenForReader } from "../components/ui";
+import { EmptyState, Equation, LoadingState, StatusBadge, spokenForReader } from "../components/ui";
 import { VoiceDock } from "../components/VoiceDock";
+import { EquationScale, TokenChips } from "../components/LearningVisuals";
 import { Icon } from "../components/Icon";
 import { useAnnounce } from "../components/Announcer";
 import { go } from "../components/Shell";
-import { api } from "../lib/api";
+import { api, offlineQueueSessionCount, OFFLINE_QUEUE_SYNCED, OfflineQueuedError } from "../lib/api";
 import { useSettings } from "../lib/settings";
 import { t } from "../lib/i18n";
-import { speak, stopSpeaking, useVoice, type Captured } from "../lib/speech";
+import { playCue, speak, stopSpeaking, useVoice, type Captured } from "../lib/speech";
 import type { Problem, SessionState, Step } from "../lib/types";
 
 /* ---------- problem picker (step before a session exists) ---------- */
@@ -15,7 +16,8 @@ function Picker() {
   const { s, ui } = useSettings();
   const [problems, setProblems] = useState<Problem[]>([]);
   const [err, setErr] = useState("");
-  useEffect(() => { api.problems().then(setProblems).catch((e) => setErr(String(e.message))); }, []);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => { api.problems().then(setProblems).catch((e) => setErr(String(e.message))).finally(() => setLoading(false)); }, []);
   const start = async (id?: string) => {
     try { const st = await api.createSession(s.studentName || "Student", s.language, id); go(`/solve/${st.session.id}`); }
     catch (e) { setErr((e as Error).message); }
@@ -24,6 +26,8 @@ function Picker() {
     <div className="mx-auto max-w-3xl pt-4">
       <h1 className="text-2xl font-bold text-forest">{t("chooseProblem", ui)}</h1>
       {err && <p role="alert" className="mt-3 rounded-lg bg-error-soft px-3 py-2 text-error">{err}</p>}
+      {loading && <LoadingState label="Loading practice problems" />}
+      {!loading && !err && problems.length === 0 && <EmptyState title="No practice problems available" detail="Check your connection and try again." />}
       <ul className="mt-5 grid gap-3 sm:grid-cols-2">
         {problems.map((p) => (
           <li key={p.id}>
@@ -40,7 +44,9 @@ function Picker() {
 }
 
 /* ---------- confirmation moment (Voice Journey) ---------- */
-function ConfirmCard({ p, onYes, onNo, busy }: { p: Step; onYes: () => void; onNo: () => void; busy: boolean }) {
+function ConfirmCard({ p, onYes, onNo, onDigit, busy }: {
+  p: Step; onYes: () => void; onNo: () => void; onDigit: (hypothesis: string) => void; busy: boolean;
+}) {
   const { ui } = useSettings();
   const parse = p.parse;
   const warn = parse?.needs_attention;
@@ -60,6 +66,16 @@ function ConfirmCard({ p, onYes, onNo, busy }: { p: Step; onYes: () => void; onN
           </span>
         </p>
       )}
+      {parse?.digit_confirmation?.choices && parse.digit_confirmation.hypotheses && <div className="mt-3 rounded-lg border border-amber bg-amber-soft p-3" role="group" aria-label="Clarify the recognized number">
+        <p className="font-semibold" role="alert">Which number did you say: {parse.digit_confirmation.choices.join(" or ")}?</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {parse.digit_confirmation.choices.map((choice, index) => <button key={choice} className="btn-quiet"
+            disabled={busy} onClick={() => onDigit(parse.digit_confirmation?.hypotheses?.[index] ?? "")}>
+            I meant {choice}
+          </button>)}
+        </div>
+      </div>}
+      <TokenChips parse={parse} />
       <p className="mt-5 font-semibold">{t("isThisRight", ui)}</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <button className="btn-primary" disabled={busy} onClick={onYes}><Icon n="check" /> {t("yesCorrect", ui)} <kbd className="ml-1 hidden rounded bg-white/20 px-1.5 text-xs md:inline">Y</kbd></button>
@@ -92,6 +108,7 @@ function Workspace({ id }: { id: string }) {
   const announce = useAnnounce();
   const [st, setSt] = useState<SessionState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [queuedPending, setQueuedPending] = useState(false);
   const [err, setErr] = useState("");
   const [fb, setFb] = useState<{ kind: "ok" | "bad" | "warn"; text: string; expr?: string } | null>(null);
   const stRef = useRef<SessionState | null>(null);
@@ -101,16 +118,17 @@ function Workspace({ id }: { id: string }) {
     setSt(n);
     if (n.say) {
       announce(n.say, n.last_result?.status === "invalid");
-      if (!opts.quiet) speak(n.say, n.session.language, s.speak);
+      if (!opts.quiet) speak(n.say, n.session.language, s.speak || s.eyesClosed);
     }
     const lr = n.last_result;
     if (lr) {
+      if (s.soundFeedback) playCue(lr.status === "verified" ? "verified" : "retry");
       const last = n.steps[n.steps.length - 1];
       setFb(lr.status === "verified" ? { kind: "ok", text: n.say ?? "" }
         : { kind: lr.status === "invalid" ? "bad" : "warn", text: n.say ?? "", expr: last?.expression_display ?? undefined });
     } else if (n.unrecognised || n.unclear_confirmation) setFb({ kind: "warn", text: n.say ?? "" });
     else setFb(null);
-  }, [announce, s.speak]);
+  }, [announce, s.eyesClosed, s.speak, s.soundFeedback]);
 
   useEffect(() => {
     api.session(id).then((n) => {
@@ -122,13 +140,47 @@ function Workspace({ id }: { id: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  useEffect(() => {
+    try { setQueuedPending(offlineQueueSessionCount(id) > 0); }
+    catch (error) { setErr((error as Error).message); }
+    const synced = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== id) return;
+      void api.session(id).then((next) => {
+        setSt(next);
+        setQueuedPending(offlineQueueSessionCount(id) > 0);
+        const last = next.steps.at(-1);
+        if (last?.verification) {
+          setFb({
+            kind: last.verification === "verified" ? "ok" : last.verification === "invalid" ? "bad" : "warn",
+            text: last.hint ?? "Your saved step has synced.",
+            expr: last.expression_display ?? undefined,
+          });
+        }
+        const syncedMessage = "Your saved offline step has synced.";
+        announce(syncedMessage, false);
+        speak(syncedMessage, next.session.language, s.speak || s.eyesClosed);
+      }).catch((error: unknown) => setErr((error as Error).message));
+    };
+    window.addEventListener(OFFLINE_QUEUE_SYNCED, synced);
+    return () => window.removeEventListener(OFFLINE_QUEUE_SYNCED, synced);
+  }, [announce, id, s.eyesClosed, s.speak]);
+
   const run = useCallback(async (fn: () => Promise<SessionState>) => {
     setBusy(true); setErr("");
-    try { apply(await fn()); } catch (e) { setErr((e as Error).message); announce((e as Error).message, true); }
+    try { apply(await fn()); } catch (e) {
+      if (e instanceof OfflineQueuedError) {
+        setQueuedPending(true);
+        setFb({ kind: "warn", text: e.message });
+        announce(e.message, false);
+      } else {
+        setErr((e as Error).message);
+        announce((e as Error).message, true);
+      }
+    }
     finally { setBusy(false); }
   }, [apply, announce]);
 
-  const handleText = useCallback((text: string, conf?: number | null, source: "speech" | "typed" = "speech") => {
+  const handleText = useCallback((text: string, conf?: number | null, source: "speech" | "typed" = "speech", alternatives?: string[]) => {
     const command = text.toLowerCase().trim();
     if (["go to my work", "open my work", "என் பணிக்கு போ", "मेरा काम खोलो"].includes(command)) {
       go("/work");
@@ -146,7 +198,11 @@ function Workspace({ id }: { id: string }) {
     if (!cur) return;
     stopSpeaking();
     if (cur.phase === "awaiting_confirmation") return run(() => api.confirm(id, { spoken: text }));
-    return run(() => api.utterance(id, text, { language: cur.session.language, engine: source === "typed" ? "typed" : s.asrMode === "server" ? "server" : "browser", confidence: conf, source }));
+    return run(() => api.utterance(id, text, {
+      language: cur.session.language,
+      engine: source === "typed" ? "typed" : s.asrMode === "server" ? "server" : "browser",
+      confidence: conf, source, alternatives,
+    }));
   }, [id, run, s.asrMode]);
 
   const voice = useVoice(st?.session.language ?? s.language, s.asrMode, async (c: Captured) => {
@@ -154,7 +210,7 @@ function Workspace({ id }: { id: string }) {
       if (c.blob) {
         const r = await api.transcribe(c.blob, st?.session.language ?? s.language);
         await handleText(r.text, r.confidence);
-      } else if (c.text) await handleText(c.text, c.confidence);
+      } else if (c.text) await handleText(c.text, c.confidence, "speech", c.alternatives);
     } catch (e) { setErr((e as Error).message); }
     finally { voice.done(); }
   });
@@ -177,7 +233,7 @@ function Workspace({ id }: { id: string }) {
   }, [busy, id, run, voice]);
 
   if (err && !st) return <p role="alert" className="mt-8 rounded-lg bg-error-soft p-4 text-error">{err}</p>;
-  if (!st) return <p className="mt-8 text-muted" role="status">…</p>;
+  if (!st) return <LoadingState label="Loading your solving session" />;
 
   const cur = st.chain.at(-1);
   const phaseLabel = st.phase === "awaiting_confirmation" ? t("stConfirm", ui) : st.phase === "solved" ? t("stSolved", ui) : t("stIdle", ui);
@@ -202,6 +258,14 @@ function Workspace({ id }: { id: string }) {
             <h1 className="text-2xl font-bold text-forest md:text-3xl">{t("speakNewProblem", ui)}</h1>
           )}
         </div>
+        {cur && st.chain.length > 1 && (
+          <EquationScale
+            expression={st.chain.at(-2)?.expression_display ?? cur.expression_display ?? ""}
+            attempted={st.steps.at(-1)?.expression_display}
+            verification={st.steps.at(-1)?.verification}
+            operation={st.steps.at(-1)?.operation}
+          />
+        )}
 
         {/* feedback: gentle, never a red screen */}
         {fb && (
@@ -218,15 +282,23 @@ function Workspace({ id }: { id: string }) {
 
         <div className="mt-6">
           {st.phase === "awaiting_confirmation" && st.pending ? (
-            <ConfirmCard p={st.pending} busy={busy}
-              onYes={() => run(() => api.confirm(id, { decision: "yes" }))} onNo={() => run(() => api.confirm(id, { decision: "no" }))} />
+            <ConfirmCard p={st.pending} busy={busy || queuedPending}
+              onYes={() => run(() => api.confirm(id, { decision: "yes" }))}
+              onNo={() => run(() => api.confirm(id, { decision: "no" }))}
+              onDigit={(hypothesis) => run(async () => {
+                try { await api.confirm(id, { decision: "no" }); }
+                catch (error) { if (!(error instanceof OfflineQueuedError)) throw error; }
+                return api.utterance(id, hypothesis, {
+                  language: st.session.language, engine: "browser", source: "speech",
+                });
+              })} />
           ) : st.phase === "solved" ? (
             <section className="card animate-settle p-6 text-center">
               <p className="eyebrow">{t("stSolved", ui)}</p>
               <Equation className="my-2" label={spokenForReader(cur?.expression_display ?? "")}>{cur?.expression_display}</Equation>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <button className="btn-primary" onClick={() => run(() => api.submit(id))}>{t("finish", ui)}</button>
-                <button className="btn-quiet" disabled={busy} onClick={() => run(() => api.undo(id))}><Icon n="undo" size={18} /> {t("undo", ui)}</button>
+                <button className="btn-primary" disabled={queuedPending} onClick={() => run(() => api.submit(id))}>{t("finish", ui)}</button>
+                <button className="btn-quiet" disabled={busy || queuedPending} onClick={() => run(() => api.undo(id))}><Icon n="undo" size={18} /> {t("undo", ui)}</button>
               </div>
             </section>
           ) : submitted ? (
@@ -239,8 +311,8 @@ function Workspace({ id }: { id: string }) {
               <p className="mt-1 text-muted">{t("tryExample", ui)}: “{example}”</p>
               {st.chain.length > 1 && (
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <button className="btn-quiet" disabled={busy} onClick={() => run(() => api.undo(id))}><Icon n="undo" size={18} /> {t("undo", ui)}</button>
-                  <button className="btn-quiet" disabled={busy} onClick={() => run(() => api.submit(id))}>{t("finish", ui)}</button>
+                  <button className="btn-quiet" disabled={busy || queuedPending} onClick={() => run(() => api.undo(id))}><Icon n="undo" size={18} /> {t("undo", ui)}</button>
+                  <button className="btn-quiet" disabled={busy || queuedPending} onClick={() => run(() => api.submit(id))}>{t("finish", ui)}</button>
                 </div>
               )}
             </section>
@@ -259,8 +331,8 @@ function Workspace({ id }: { id: string }) {
 
         {!submitted && st.phase !== "solved" && (
           <div className="mt-6">
-            <VoiceDock status={voice.status} busy={busy} level={voice.level} interim={voice.interim} error={voice.error}
-              label={dockLabel} onStart={voice.start} onStop={voice.stop} onCancel={voice.cancel}
+            <VoiceDock status={voice.status} busy={busy || queuedPending} level={voice.level} interim={voice.interim} error={voice.error}
+              label={dockLabel} onStart={() => { if (s.soundFeedback) playCue("listen"); voice.start(); }} onStop={voice.stop} onCancel={voice.cancel}
               onType={(x) => handleText(x, null, "typed")} />
           </div>
         )}

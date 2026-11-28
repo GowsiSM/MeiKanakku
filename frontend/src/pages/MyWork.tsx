@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StatusBadge } from "../components/ui";
+import { EmptyState, LoadingState, StatusBadge } from "../components/ui";
 import { useSettings } from "../lib/settings";
 import { api } from "../lib/api";
 import { LANG_LABEL, t } from "../lib/i18n";
@@ -8,11 +8,20 @@ import type { HistoryItem } from "../lib/types";
 export function MyWork() {
   const { s, ui } = useSettings();
   const [hist, setHist] = useState<HistoryItem[] | null>(null);
-  useEffect(() => { if (s.studentName) api.history(s.studentName).then(setHist).catch(() => setHist([])); else setHist([]); }, [s.studentName]);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    setErr("");
+    if (s.studentName) {
+      setHist(null);
+      api.history(s.studentName).then(setHist).catch((e) => setErr((e as Error).message));
+    } else setHist([]);
+  }, [s.studentName]);
   return (
     <div className="mx-auto max-w-3xl pt-4">
       <h1 className="text-2xl font-bold text-forest">{t("history", ui)}</h1>
-      {hist && hist.length === 0 && <p className="mt-6 text-muted">{t("noHistory", ui)}</p>}
+      {err && <p role="alert" className="mt-4 rounded-lg bg-error-soft p-3 text-error">{err}</p>}
+      {hist === null && !err && <LoadingState label="Loading your sessions" />}
+      {hist?.length === 0 && <EmptyState title={t("noHistory", ui)} detail="Start a problem to build your reasoning history." />}
       <ul className="mt-5 grid gap-3">
         {(hist ?? []).map((h) => (
           <li key={h.id}>

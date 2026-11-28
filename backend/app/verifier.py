@@ -39,6 +39,19 @@ def parse_side(s: str) -> sp.Expr:
     return sp.nsimplify(expr, rational=True)
 
 
+def _parse_side_unexpanded(s: str) -> sp.Expr:
+    s = s.strip()
+    if not s or not _SAFE.match(s):
+        raise MathParseError(f"unsupported characters in: {s!r}")
+    try:
+        expr = parse_expr(s, local_dict=_local_dict(s), transformations=_TRANSFORMS, evaluate=False)
+    except Exception as exc:
+        raise MathParseError(str(exc)) from exc
+    if not isinstance(expr, sp.Expr):
+        raise MathParseError("not an expression")
+    return expr
+
+
 def parse_equation(s: str) -> tuple[sp.Expr, sp.Expr]:
     if s.count("=") != 1:
         raise MathParseError("an equation needs exactly one '='")
@@ -126,12 +139,16 @@ def _same(a: sp.Expr, b: sp.Expr) -> bool:
 def classify_error(prev: str, new: str) -> str:
     l1, r1 = parse_equation(prev)
     l2, r2 = parse_equation(new)
-    if "(" in prev and "(" not in new and not _same(l1 - r1, l2 - r2):
-        return "bracket_error"
+    p_left, p_right = prev.split("=", 1)
     if "(" in prev:
-        expanded = sp.expand(l1)
-        if not _same(expanded, l1):
-            if sp.expand(l2) != sp.expand(l1) or sp.expand(r2) != sp.expand(r1):
+        for before_text, after in ((p_left, l2), (p_right, r2)):
+            before = _parse_side_unexpanded(before_text)
+            expanded = sp.expand(before)
+            if expanded != before and not _same(sp.expand(after), expanded):
+                expected_terms = set(sp.Add.make_args(expanded))
+                actual_terms = set(sp.Add.make_args(sp.expand(after)))
+                if actual_terms and actual_terms < expected_terms:
+                    return "bracket_error"
                 return "distribution_error"
     if (_same(r1, r2) and not _same(l1, l2)) or (_same(l1, l2) and not _same(r1, r2)):
         return "one_side_only"

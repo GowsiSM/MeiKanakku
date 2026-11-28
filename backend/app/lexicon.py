@@ -7,6 +7,26 @@ parser change is needed.
 from __future__ import annotations
 
 NUMBER_WORDS: dict[str, int] = {}
+TANGLISH_WORDS = {
+    "poojyam", "pujyam", "puujiyam", "onru", "ondru", "onnu", "onu", "rendu",
+    "irandu", "randu", "moonu", "moondru", "mundru", "naalu", "nalu", "nallu",
+    "nala", "nangu", "anju", "aindhu", "ainthu", "aaru", "aru", "ezhu", "ettu",
+    "onbathu", "ombadhu", "pathu", "patthu", "pathinonu", "pannendu", "pathimoonu",
+    "pathinaalu", "pathinanju", "pathinaaru", "pathinezhu", "pathinettu",
+    "pathonbathu", "irubathu", "irupathu", "muppathu", "naarpathu", "aimbathu",
+    "arubathu", "ezhubathu", "enbathu", "thonnooru", "nooru", "kootu", "kooti",
+    "kootungal", "kootunga", "koottu", "kazhi", "kazhikka", "kazhikkavum", "kali",
+    "perukku", "perukkavum", "vaguthu", "vaguka", "pakkam", "pakkamum", "samam",
+    "aagum", "eks", "wai", "zed",
+}
+HINDI_LATIN_WORDS = {
+    "shunya", "ek", "do", "teen", "chaar", "char", "paanch", "panch", "chhe",
+    "chhah", "cheh", "saat", "aath", "nau", "dus", "das", "gyarah", "barah",
+    "terah", "chaudah", "pandrah", "solah", "satrah", "atharah", "unnis", "bees",
+    "tees", "chalis", "pachas", "saath", "sattar", "assi", "nabbe", "sau", "jod",
+    "jodo", "ghatao", "ghata", "ghataao", "guna", "gunaa", "bhaag", "dono",
+    "taraf", "barabar",
+}
 
 
 def _n(value: int, *words: str) -> None:
@@ -28,13 +48,13 @@ _n(10, "ten", "pathu", "patthu", "பத்து", "dus", "das", "दस")
 _n(11, "eleven", "pathinonu", "gyarah", "ग्यारह")
 _n(12, "twelve", "pannendu", "barah", "बारह")
 _n(13, "thirteen", "pathimoonu", "terah", "तेरह")
-_n(14, "fourteen", "pathinaalu", "chaudah", "चौदह")
+_n(14, "fourteen", "pathinaalu", "chaudah", "பதினான்கு", "பதினாலு", "चौदह")
 _n(15, "fifteen", "pathinanju", "pandrah", "पंद्रह")
 _n(16, "sixteen", "pathinaaru", "solah", "सोलह")
 _n(17, "seventeen", "pathinezhu", "satrah", "सत्रह")
 _n(18, "eighteen", "pathinettu", "atharah", "अठारह")
 _n(19, "nineteen", "pathonbathu", "unnis", "उन्नीस")
-_n(20, "twenty", "irubathu", "irupathu", "bees", "बीस")
+_n(20, "twenty", "irubathu", "irupathu", "இருபது", "bees", "बीस")
 _n(30, "thirty", "muppathu", "tees", "तीस")
 _n(40, "forty", "naarpathu", "chalis", "चालीस")
 _n(50, "fifty", "aimbathu", "pachas", "पचास")

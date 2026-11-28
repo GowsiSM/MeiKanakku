@@ -4,9 +4,12 @@ import { uiLangOf, type UiLang } from "./i18n";
 
 export interface Settings {
   language: Lang; studentName: string; speak: boolean; contrast: "normal" | "high";
-  textScale: number; asrMode: "browser" | "server";
+  textScale: number; asrMode: "browser" | "server"; eyesClosed: boolean; soundFeedback: boolean;
 }
-const DEFAULTS: Settings = { language: "ta-en", studentName: "", speak: true, contrast: "normal", textScale: 1, asrMode: "browser" };
+const DEFAULTS: Settings = {
+  language: "ta-en", studentName: "", speak: true, contrast: "normal",
+  textScale: 1, asrMode: "browser", eyesClosed: false, soundFeedback: true,
+};
 const KEY = "gv.settings.v1";
 
 function load(): Settings {
@@ -24,6 +27,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* storage unavailable */ }
     const el = document.documentElement;
     el.dataset.contrast = s.contrast;
+    el.dataset.eyesClosed = String(s.eyesClosed);
     el.style.setProperty("--text-scale", String(s.textScale));
     el.lang = uiLangOf(s.language);
   }, [s]);

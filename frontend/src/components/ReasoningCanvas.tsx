@@ -3,6 +3,7 @@ import { Equation, StatusBadge, spokenForReader } from "./ui";
 import { useSettings } from "../lib/settings";
 import { ERROR_LABEL, t } from "../lib/i18n";
 import type { Report, ReportRecord } from "../lib/types";
+import { speak } from "../lib/speech";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (<div><dt className="eyebrow">{label}</dt><dd className="mt-0.5 break-words">{children}</dd></div>);
@@ -10,9 +11,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 /** Inspector: the three records are always shown separately and never merged. */
 export function Inspector({ r }: { r: ReportRecord }) {
-  const { ui } = useSettings();
+  const { ui, s } = useSettings();
   const ev = r.evidence as { prev_solution_set?: string; new_solution_set?: string } | null;
+  const replay = () => speak(
+    [r.confirmed_transcript ?? r.raw_asr_transcript, r.interpreted_expression, r.verification, r.hint]
+      .filter(Boolean).join(". "),
+    r.language ?? s.language,
+    s.speak || s.eyesClosed,
+  );
   return (
+    <>
+    <button className="btn-quiet mb-4 w-full" onClick={replay}>Read this step aloud</button>
     <dl className="grid gap-3 text-sm">
       <Field label={t("rawTranscript", ui)}>
         <span className="rounded bg-paper px-2 py-1 font-mono text-[13px]">{r.raw_asr_transcript ?? "—"}</span>
@@ -20,6 +29,13 @@ export function Inspector({ r }: { r: ReportRecord }) {
       </Field>
       {r.student_correction_transcript && <Field label="Student correction">{r.student_correction_transcript}</Field>}
       <Field label={t("confirmedTranscript", ui)}>{r.confirmed_transcript ?? "—"}</Field>
+      {r.asr_hypotheses && r.asr_hypotheses.length > 1 && <Field label="Recognition alternatives">
+        <span>{r.asr_hypotheses.join(" · ")}</span>
+        {r.selected_hypothesis && <span className="block text-muted">Selected: {r.selected_hypothesis}</span>}
+      </Field>}
+      {r.digit_confirmation?.choices && <Field label="Digit clarification">
+        {r.digit_confirmation.choices.join(" or ")}
+      </Field>}
       <Field label={t("interpreted", ui)}><span className="font-math text-lg">{r.interpreted_expression ?? "—"}</span></Field>
       <Field label="SymPy check">
         <StatusBadge v={r.verification ?? "pending"} ui={ui} />
@@ -28,6 +44,7 @@ export function Inspector({ r }: { r: ReportRecord }) {
       {r.error_category && <Field label="Error type">{ERROR_LABEL[r.error_category] ?? r.error_category}</Field>}
       {r.hint && <Field label="Hint given">{r.hint}</Field>}
     </dl>
+    </>
   );
 }
 
@@ -38,9 +55,19 @@ export function ReasoningCanvas({ rep, hideSuperseded = false }: { rep: Report; 
   const firstBad = rep.first_invalid_step?.id;
   const [sel, setSel] = useState<number | null>(firstBad ?? recs[0]?.id ?? null);
   const active = recs.find((r) => r.id === sel) ?? null;
+  const activeIndex = Math.max(0, recs.findIndex((r) => r.id === sel));
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+      {recs.length > 1 && <div className="card p-4 lg:col-span-2">
+        <label htmlFor="replay-step" className="mb-2 block font-semibold">Replay session steps</label>
+        <input id="replay-step" type="range" min="0" max={recs.length - 1} step="1" value={activeIndex}
+          className="w-full accent-[rgb(23,78,59)]"
+          onChange={(event) => setSel(recs[Number(event.target.value)].id)} />
+        <p className="text-sm text-muted" aria-live="polite">
+          Step {activeIndex + 1} of {recs.length}{active?.id === firstBad ? " · first incorrect step" : ""}
+        </p>
+      </div>}
       <ol className="relative grid gap-3" aria-label={t("timeline", ui)}>
         {recs.map((r, i) => {
           const v = r.verification;

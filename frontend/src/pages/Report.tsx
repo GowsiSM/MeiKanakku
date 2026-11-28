@@ -1,25 +1,51 @@
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { ReasoningCanvas } from "../components/ReasoningCanvas";
-import { Equation, StatusBadge, spokenForReader } from "../components/ui";
+import { Equation, LoadingState, StatusBadge, spokenForReader } from "../components/ui";
 import { Icon } from "../components/Icon";
 import { api } from "../lib/api";
 import { useSettings } from "../lib/settings";
 import { ERROR_LABEL, t } from "../lib/i18n";
-import type { Report } from "../lib/types";
+import type { IntegrityCheck, PracticeSet, Report } from "../lib/types";
+import { go } from "../components/Shell";
 
 export function ReportView({ id, teacher }: { id: string; teacher?: boolean }) {
   const { ui } = useSettings();
   const [rep, setRep] = useState<Report | null>(null);
   const [err, setErr] = useState("");
+  const [seal, setSeal] = useState<IntegrityCheck | null>(null);
+  const [qr, setQr] = useState("");
+  const [sealError, setSealError] = useState("");
+  const [qrError, setQrError] = useState("");
+  const [practice, setPractice] = useState<PracticeSet | null>(null);
+  const [practiceErr, setPracticeErr] = useState("");
+  const [practiceBusy, setPracticeBusy] = useState(false);
   useEffect(() => { (teacher ? api.teacherDetail(id) : api.report(id)).then(setRep).catch((e) => setErr(e.message)); }, [id, teacher]);
+  useEffect(() => {
+    api.verifyReport(id).then(setSeal).catch((e) => setSealError((e as Error).message));
+    const url = `${window.location.origin}/#/verify/${id}`;
+    QRCode.toDataURL(url, { width: 176, margin: 2, errorCorrectionLevel: "M" })
+      .then(setQr).catch((e: unknown) => setQrError((e as Error).message));
+  }, [id]);
   if (err) return <p role="alert" className="mt-8 rounded-lg bg-error-soft p-4 text-error">{err}</p>;
-  if (!rep) return <p className="mt-8 text-muted" role="status">…</p>;
+  if (!rep) return <LoadingState label="Loading reasoning report" />;
   const fi = rep.first_invalid_step;
 
   const download = () => {
     const blob = new Blob([JSON.stringify(rep, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `meikanakku-${rep.session.id}.json`; a.click();
     URL.revokeObjectURL(a.href);
+  };
+  const loadPractice = async () => {
+    setPracticeBusy(true); setPracticeErr("");
+    try { setPractice(await api.practice(id)); } catch (e) { setPracticeErr((e as Error).message); }
+    finally { setPracticeBusy(false); }
+  };
+  const startPractice = async (problem: string) => {
+    try {
+      const session = await api.createSession(rep.session.student_name, rep.session.language, undefined, problem);
+      go(`/solve/${session.session.id}`);
+    } catch (e) { setPracticeErr((e as Error).message); }
   };
 
   return (
@@ -55,11 +81,64 @@ export function ReportView({ id, teacher }: { id: string; teacher?: boolean }) {
         <ReasoningCanvas rep={rep} />
       </section>
       {rep.integrity && (
-        <p className="mt-4 break-all text-xs text-muted">
-          Integrity: {rep.integrity.head} · {rep.integrity.signed ? "HMAC-SHA256 signed" : "SHA-256 hash chain"}
-        </p>
+        <section className="card mt-5 grid gap-4 p-4 sm:grid-cols-[1fr_auto]" aria-labelledby="integrity-title">
+          <div>
+            <h2 id="integrity-title" className="font-semibold">Report integrity</h2>
+            <p className="mt-1 text-sm" role={sealError ? "alert" : "status"}>
+              {sealError || seal?.message || "Checking the saved report seal…"}
+            </p>
+            <p className="mt-2 break-all text-xs text-muted">
+              {rep.integrity.signed ? "HMAC-SHA256 signed" : "SHA-256 hash seal"} · {rep.integrity.head}
+            </p>
+            {rep.integrity.sealed && <a className="btn-quiet mt-3" href={`#/verify/${id}`}>Open tamper check</a>}
+            {!rep.integrity.sealed && <p className="mt-2 text-sm text-muted">Submit this session to seal the report.</p>}
+          </div>
+          {rep.integrity.sealed && qr && <a href={`#/verify/${id}`} className="flex items-center gap-3 text-sm font-medium text-forest">
+            <img src={qr} alt={`QR code linking to the integrity check for session ${id}`} width="112" height="112" />
+            <span className="hidden sm:inline">Scan to check report integrity</span>
+          </a>}
+          {rep.integrity.sealed && qrError && <p role="alert" className="text-sm text-error">QR code could not be generated: {qrError}</p>}
+        </section>
       )}
+      {!teacher && <section className="mt-6" aria-labelledby="practice-heading">
+        <button id="practice-heading" className="btn-quiet" onClick={loadPractice} disabled={practiceBusy}>
+          {practiceBusy ? "Creating verified practice…" : "Practice from this mistake"}
+        </button>
+        {practiceErr && <p role="alert" className="mt-2 text-sm text-error">{practiceErr}</p>}
+        {practice && <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {practice.items.map((item, index) => <article key={`${item.problem}-${index}`} className="card p-4">
+            <p className="eyebrow">{practice.label} · {index + 1}</p>
+            <Equation className="mt-2 !text-2xl">{item.problem}</Equation>
+            <details className="mt-2 text-sm">
+              <summary className="cursor-pointer font-semibold text-forest">Show checked answer</summary>
+              <p className="mt-2 text-muted">First step: {item.correct_step}<br />Solution: {item.final_answer}</p>
+            </details>
+            <button className="btn-primary mt-3 w-full" onClick={() => startPractice(item.problem)}>Try this one</button>
+          </article>)}
+        </div>}
+      </section>}
       <p className="mt-6 text-xs text-muted">{rep.note}</p>
+    </div>
+  );
+}
+
+export function VerificationPage({ id }: { id: string }) {
+  const [result, setResult] = useState<IntegrityCheck | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api.verifyReport(id).then(setResult).catch((e) => setError(e.message)); }, [id]);
+  return (
+    <div className="mx-auto max-w-xl pt-8">
+      <a href={`#/report/${id}`} className="btn-quiet">Back to report</a>
+      <section className={`card mt-5 p-6 ${result?.verified ? "border-verified" : "border-error"}`} aria-live="polite">
+        <h1 className="text-2xl font-bold text-forest">Report tamper check</h1>
+        {error ? <p role="alert" className="mt-3 text-error">{error}</p>
+          : !result ? <p role="status" className="mt-3 text-muted">Checking saved report integrity…</p>
+            : <><p className={`mt-3 text-lg font-semibold ${result.verified ? "text-verified" : "text-error"}`}>
+              {result.verified && result.signed ? "Verified, unedited" : result.verified ? "Hash matches saved seal (unsigned)" : result.sealed ? "Could not verify report" : "Not sealed"}
+            </p><p className="mt-2">{result.message}</p>
+              <p className="mt-3 break-all font-mono text-xs text-muted">Current: {result.head}<br />Sealed: {result.sealed_head ?? "not sealed"}</p>
+            </>}
+      </section>
     </div>
   );
 }

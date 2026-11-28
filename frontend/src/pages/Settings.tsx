@@ -28,6 +28,14 @@ export function SettingsPage() {
           <input type="checkbox" role="switch" className="h-6 w-6 accent-[rgb(23,78,59)]" checked={s.speak} onChange={(e) => set({ speak: e.target.checked })} />
         </label>
         <label className="flex min-h-[48px] items-center justify-between gap-4">
+          <span className="font-semibold">{t("eyesClosed", ui)}</span>
+          <input type="checkbox" role="switch" className="h-6 w-6 accent-[rgb(23,78,59)]" checked={s.eyesClosed} onChange={(e) => set({ eyesClosed: e.target.checked })} />
+        </label>
+        <label className="flex min-h-[48px] items-center justify-between gap-4">
+          <span className="font-semibold">{t("soundFeedback", ui)}</span>
+          <input type="checkbox" role="switch" className="h-6 w-6 accent-[rgb(23,78,59)]" checked={s.soundFeedback} onChange={(e) => set({ soundFeedback: e.target.checked })} />
+        </label>
+        <label className="flex min-h-[48px] items-center justify-between gap-4">
           <span className="font-semibold">{t("highContrast", ui)}</span>
           <input type="checkbox" role="switch" className="h-6 w-6 accent-[rgb(23,78,59)]" checked={s.contrast === "high"} onChange={(e) => set({ contrast: e.target.checked ? "high" : "normal" })} />
         </label>

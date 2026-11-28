@@ -1,0 +1,16 @@
+{"language":"en","text":"Two x plus four equals ten","kind":"equation","expression":"2*x+4 = 10"}
+{"language":"en","text":"x equals twenty five","kind":"equation","expression":"x = 25"}
+{"language":"en","text":"subtract four from both sides","kind":"operation","operation":"sub"}
+{"language":"en","text":"Two open x plus three close equals fourteen","kind":"equation","expression":"2*(x+3) = 14"}
+{"language":"ta-en","text":"Rendu x plus naalu equals pathu","kind":"equation","expression":"2*x+4 = 10"}
+{"language":"ta-en","text":"x equals irubathu anju","kind":"equation","expression":"x = 25"}
+{"language":"ta-en","text":"irandu pakkamum naalu kazhikka","kind":"operation","operation":"sub"}
+{"language":"ta-en","text":"Rendu open x plus moonu close equals pathinaalu","kind":"equation","expression":"2*(x+3) = 14"}
+{"language":"ta","text":"ரெண்டு எக்ஸ் பிளஸ் நாலு சமம் பத்து","kind":"equation","expression":"2*x+4 = 10"}
+{"language":"ta","text":"எக்ஸ் சமம் இருபது ஐந்து","kind":"equation","expression":"x = 25"}
+{"language":"ta","text":"இரண்டு பக்கம் நான்கு கழிக்க","kind":"operation","operation":"sub"}
+{"language":"ta","text":"ரெண்டு open எக்ஸ் பிளஸ் மூணு close சமம் பதினாலு","kind":"equation","expression":"2*(x+3) = 14"}
+{"language":"hi","text":"Do x plus chaar barabar dus","kind":"equation","expression":"2*x+4 = 10"}
+{"language":"hi","text":"x equals bees paanch","kind":"equation","expression":"x = 25"}
+{"language":"hi","text":"Dono taraf se chaar ghatao","kind":"operation","operation":"sub"}
+{"language":"hi","text":"Do open x plus teen close barabar chaudah","kind":"equation","expression":"2*(x+3) = 14"}

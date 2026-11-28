@@ -8,7 +8,7 @@ from typing import Any
 
 from . import db, feedback as fb
 from .lexicon import PRACTICE_PROBLEMS
-from .parser import parse_confirmation, parse_utterance
+from .parser import choose_hypothesis, parse_confirmation, parse_utterance
 from .verifier import MathParseError, apply_operation, check_step, parse_equation
 
 
@@ -97,20 +97,43 @@ def session_state(sid: str) -> dict:
     }
 
 
-def create_session(student_name: str, language: str, problem_id: str | None) -> dict:
+def create_session(student_name: str, language: str, problem_id: str | None,
+                   problem_expression: str | None = None) -> dict:
+    if problem_id and problem_expression:
+        raise WorkflowError("choose a practice problem or provide an expression, not both", 422)
+    practice_parse = None
+    selected_problem = None
+    if problem_expression:
+        from .verifier import MathParseError
+        practice_parse = parse_utterance(problem_expression)
+        if practice_parse.kind != "equation" or not practice_parse.expression_sym:
+            raise WorkflowError("practice expression must be a supported equation", 422)
+        try:
+            parse_equation(practice_parse.expression_sym)
+        except MathParseError as exc:
+            raise WorkflowError("practice expression is not a valid equation", 422) from exc
+    elif problem_id:
+        selected_problem = next((p for p in PRACTICE_PROBLEMS if p["id"] == problem_id), None)
+        if not selected_problem:
+            raise WorkflowError("unknown problem", 404)
     sid = uuid.uuid4().hex[:12]
     t = now()
     db.execute("INSERT INTO sessions(id,student_name,language,created_at,updated_at) VALUES (?,?,?,?,?)",
                (sid, student_name.strip() or "Student", language, t, t))
     out: dict[str, Any] = {}
-    if problem_id:
-        prob = next((p for p in PRACTICE_PROBLEMS if p["id"] == problem_id), None)
-        if not prob:
-            raise WorkflowError("unknown problem", 404)
+    if practice_parse:
+        res = practice_parse
+        db.execute(
+            """INSERT INTO steps(session_id,idx,kind,state,source,language,expr_sym,expr_display,in_chain,
+               created_at,confirmed_at,verification,confirmed_transcript) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (sid, 0, "problem", "confirmed", "selected", language, res.expression_sym,
+             res.expression_display, 1, t, t, "verified", problem_expression),
+        )
+    elif selected_problem:
         # selected problems are given, not spoken; they go through the same equation parser
-        from .parser import parse_utterance as pu
+        prob = selected_problem
         sym = prob["expression"]
-        res = pu(prob["expression"])
+        res = parse_utterance(prob["expression"])
         sym_s = res.expression_sym or sym
         db.execute(
             """INSERT INTO steps(session_id,idx,kind,state,source,language,expr_sym,expr_display,in_chain,
@@ -130,7 +153,8 @@ def _prev_chain_sym(sid: str) -> str | None:
 
 
 def submit_utterance(sid: str, text: str, language: str | None, engine: str | None,
-                     confidence: float | None, source: str = "speech") -> dict:
+                     confidence: float | None, source: str = "speech",
+                     alternatives: list[str] | None = None) -> dict:
     s = get_session(sid)
     if s["status"] == "submitted":
         raise WorkflowError("session already submitted", 409)
@@ -145,9 +169,20 @@ def submit_utterance(sid: str, text: str, language: str | None, engine: str | No
         db.execute("UPDATE steps SET state='superseded' WHERE id=?", (old["id"],))
         replaces = old["id"]
         correction = text
-    res = parse_utterance(text)
     prev = _prev_chain_sym(sid)
+    hypotheses = [text, *(alternatives or [])]
+    digit_choices = None
+    digit_hypotheses = None
+    if alternatives:
+        text, digit_choices, digit_hypotheses = choose_hypothesis(hypotheses, has_previous=prev is not None)
+    res = parse_utterance(text)
     d = res.to_dict()
+    if alternatives:
+        d["asr_hypotheses"] = hypotheses[:5]
+        d["selected_hypothesis"] = text
+    if digit_choices:
+        d["digit_confirmation"] = {"choices": digit_choices, "hypotheses": digit_hypotheses}
+        d["needs_attention"] = True
     kind, sym, disp, op_json = None, None, None, None
     say_text: str
     if res.kind == "equation":
@@ -214,6 +249,8 @@ def _no_interpretation(sid, text, lang, engine, confidence, parse_dict, raw_say,
 
 def confirm(sid: str, decision: str | None, spoken: str | None) -> dict:
     s = get_session(sid)
+    if s["status"] == "submitted":
+        raise WorkflowError("session already submitted", 409)
     lang = s["language"]
     p = pending(sid)
     if not p:
@@ -315,7 +352,16 @@ def undo(sid: str) -> dict:
 
 def submit_session(sid: str) -> dict:
     s = get_session(sid)
+    if s["status"] == "submitted":
+        raise WorkflowError("session already submitted", 409)
+    if pending(sid):
+        raise WorkflowError("confirm or replace the pending step before submitting", 409)
     if not chain(sid):
         raise WorkflowError("nothing to submit", 409)
-    db.execute("UPDATE sessions SET status='submitted', submitted_at=? WHERE id=?", (now(), sid))
+    from .report import build_report
+    integrity = build_report(sid)["integrity"]
+    db.execute(
+        "UPDATE sessions SET status='submitted', submitted_at=?,report_head=?,report_signature=? WHERE id=?",
+        (now(), integrity["head"], integrity["signature"], sid),
+    )
     return session_state(sid)
