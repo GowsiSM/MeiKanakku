@@ -4,7 +4,7 @@
 
 - Backend: parser, SymPy verifier, session workflow, deterministic feedback (en/ta/hi), SQLite storage, JSON and HTML reports, teacher endpoints, pluggable ASR adapters.
 - Frontend: student Home, problem picker, active solving workspace with all states, My work, report view, Settings and accessibility, teacher overview, submissions, error patterns and submission detail with inspector.
-- Packaging: Dockerfiles, Compose, nginx proxy, `.env.example`, Makefile.
+- Packaging: multi-stage Dockerfiles (`meikanakku-backend`, `meikanakku-frontend`), Compose orchestration with healthchecks and read-only rootfs hardening, unprivileged Nginx proxy, `.dockerignore` files, `.env.example`, `Makefile`, and [docs/DOCKER.md](DOCKER.md).
 
 ## Verified in the build session
 
@@ -14,7 +14,7 @@
 ## Not verified
 
 - Real Tamil/Hindi speech recognition (needs your recordings and model downloads). `IndicConformerEngine` loading code follows the published model-card pattern but has not been run here; adjust it to the checkpoint you choose.
-- Docker build and Compose (no Docker daemon in the build environment). The files are straightforward but untested.
+- Docker image builds and live Compose startup (`docker compose config` was validated, while live `docker build` / `docker compose up` were not executed in environments without Docker daemon socket access).
 - Real screen readers.
 - Speech synthesis voices for Tamil/Hindi on target devices.
 

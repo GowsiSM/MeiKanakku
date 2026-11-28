@@ -7,6 +7,7 @@ A voice-first mathematical reasoning verifier for Indian classrooms. Students sp
 - Design decision: [docs/DESIGN_DECISION.md](docs/DESIGN_DECISION.md) (Listening Studio + Voice Journey for students, Reasoning Canvas for teachers)
 - Design system: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Docker & Compose: [docs/DOCKER.md](docs/DOCKER.md)
 - Accessibility: [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
 - Testing plan: [docs/TESTING_PLAN.md](docs/TESTING_PLAN.md)
 - Status and roadmap: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
@@ -51,13 +52,18 @@ Open http://localhost:5173. Start speaking, or press "Type instead" if the brows
 
 ## Docker
 
+The app ships as two hardened, multi-stage images orchestrated by [docker-compose.yml](docker-compose.yml):
+
+- `meikanakku-backend` (`backend/Dockerfile`): `python:3.12-slim` non-root (`10001`), isolated `/opt/venv`, precompiled bytecode, read-only rootfs, `/api/health` check, single-worker Uvicorn with SQLite persisted to `gv-data`.
+- `meikanakku-frontend` (`frontend/Dockerfile`): `node:22-alpine` build → unprivileged `nginx:1.27-alpine` (`101`, port `8080`), read-only rootfs, gzip + asset caching, proxying `/api/` to `backend:8000` after `backend` reports healthy.
+
 ```bash
-cp .env.example .env
-docker compose up --build          # app at http://localhost:8080
-WITH_ASR=1 docker compose up --build   # also installs Whisper / IndicConformer (large)
+cp .env.example .env                    # optional; compose has working defaults
+docker compose up -d --build            # app at http://localhost:8080 (or: make docker-up)
+WITH_ASR=1 ASR_ENGINE=whisper docker compose up -d --build  # adds CPU PyTorch + Whisper + IndicConformer + ffmpeg
 ```
 
-The Docker files have not been run in the authoring environment.
+See [docs/DOCKER.md](docs/DOCKER.md) for standalone image builds, security hardening, volume backups, and all configuration variables. `docker compose config` passes; live `docker build` / `docker compose up` requires Docker daemon socket access.
 
 ## Speech recognition modes
 

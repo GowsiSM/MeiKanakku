@@ -72,6 +72,10 @@ Undo and "no" only change `state`/`in_chain`; rows are never deleted or rewritte
 | GET | `/api/sessions/{id}/report` and `/report.html` | JSON / printable report |
 | GET | `/api/teacher/submissions`, `/{id}`, `/insights` | teacher workspace (`X-Teacher-Pin`) |
 
+## Container deployment
+
+For production/classroom packaging, the frontend and backend run as separate, non-root, read-only containers (`meikanakku-frontend` and `meikanakku-backend`) orchestrated via `docker-compose.yml` with Nginx proxying `/api/` over an isolated bridge network. See [docs/DOCKER.md](DOCKER.md).
+
 ## Known limits
 
 - Teacher access is a shared PIN, not accounts (matches the MVP boundary "no institutional management").
