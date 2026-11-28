@@ -1,2 +1,15 @@
-node_modules
-dist
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+.git/
+.gitignore
+.env
+.env.*
+*.log
+*.md
+.DS_Store
+Thumbs.db
+Dockerfile*
+.dockerignore
