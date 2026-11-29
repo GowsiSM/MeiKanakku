@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from difflib import get_close_matches
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from . import lexicon as L
 from .verifier import MathParseError, parse_equation
@@ -73,6 +73,9 @@ class ParseResult:
             "needs_attention": self.needs_attention, "tokens": self.tokens,
             "token_details": self.token_details,
         }
+
+
+HypothesisValidator = Callable[[ParseResult], bool]
 
 
 def _lookup(w: str) -> Tok | None:
@@ -367,7 +370,11 @@ def parse_utterance(text: str) -> ParseResult:
     return res
 
 
-def choose_hypothesis(texts: list[str], has_previous: bool) -> tuple[str, list[str] | None, list[str] | None]:
+def choose_hypothesis(
+    texts: list[str],
+    has_previous: bool,
+    is_valid_next_step: HypothesisValidator | None = None,
+) -> tuple[str, list[str] | None, list[str] | None]:
     candidates = []
     seen = set()
     for index, text in enumerate(texts[:5]):
@@ -380,6 +387,8 @@ def choose_hypothesis(texts: list[str], has_previous: bool) -> tuple[str, list[s
         score = parsed.confidence + (2.0 if parsed.kind in expected else -2.0)
         if parsed.kind in {"equation", "operation", "claimed_step"}:
             score += 2.0
+        if has_previous and is_valid_next_step and is_valid_next_step(parsed):
+            score += 5.0
         if parsed.needs_attention:
             score -= 1.0
         score += 0.05 / (index + 1)

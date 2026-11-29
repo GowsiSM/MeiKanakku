@@ -7,6 +7,7 @@ export interface ParseInfo {
   unknown_tokens: string[]; confidence: number; needs_attention: boolean;
   token_details?: { heard: string; normalized: string; language: string; doubtful: boolean }[];
   digit_confirmation?: { choices: string[]; hypotheses?: string[] };
+  asr_hypotheses?: string[]; selected_hypothesis?: string; selection_reason?: "valid_next_step";
 }
 export interface Step {
   id: number; idx: number | null; kind: string; state: "pending" | "confirmed" | "superseded";

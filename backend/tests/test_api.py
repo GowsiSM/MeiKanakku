@@ -88,6 +88,7 @@ def test_dataset_recording_requires_consent_and_expires(monkeypatch, tmp_path):
     from app import dataset
 
     db.reset()
+    monkeypatch.setenv("DATASET_RECORDING_ENABLED", "true")
     monkeypatch.setenv("DATASET_AUDIO_DIR", str(tmp_path))
     prompt = c.get("/api/dataset/prompts/ta-en").json()[0]
     assert len(c.get("/api/dataset/prompts/ta-en").json()) >= 100
@@ -118,6 +119,18 @@ def test_dataset_recording_requires_consent_and_expires(monkeypatch, tmp_path):
     assert dataset.cleanup_expired() == 1
     assert db.one("SELECT id FROM dataset_recordings WHERE id=?", (accepted.json()["id"],)) is None
     assert not Path(saved["file_path"]).exists()
+
+def test_dataset_recording_disabled_by_default(monkeypatch, tmp_path):
+    db.reset()
+    monkeypatch.delenv("DATASET_RECORDING_ENABLED", raising=False)
+    monkeypatch.setenv("DATASET_AUDIO_DIR", str(tmp_path))
+    assert c.get("/api/dataset/status").json()["enabled"] is False
+    response = c.post("/api/dataset/recordings", data={
+        "language": "ta-en", "prompt_id": "ta-en-000", "speaker_id": "speaker-07",
+        "condition": "quiet", "consent_confirmed": "true",
+    }, files={"file": ("sample.webm", b"audio", "audio/webm")})
+    assert response.status_code == 403
+    assert list(tmp_path.iterdir()) == []
 
 def test_justification_hint_and_transcript_only_teacher_comments():
     db.reset()
@@ -204,6 +217,33 @@ def test_utterance_alternatives_prompt_for_ambiguous_digit():
     }).json()
     assert response["pending"]["expression_display"] == "x = 14"
     assert response["pending"]["parse"]["digit_confirmation"]["choices"] == ["14", "40"]
+
+def test_math_aware_asr_repair_selects_equivalent_next_step():
+    db.reset()
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    say(sid, "subtract four from both sides")
+    response = c.post(f"/api/sessions/{sid}/utterance", json={
+        "text": "x equals six",
+        "alternatives": ["x equals six", "x equals three"],
+    }).json()
+    pending = response["pending"]
+    assert pending["expression_display"] == "x = 3"
+    assert pending["raw_transcript"] == "x equals six"
+    assert pending["parse"]["selected_hypothesis"] == "x equals three"
+    assert pending["parse"]["selection_reason"] == "valid_next_step"
+    assert "x equals six" in pending["parse"]["asr_hypotheses"]
+
+def test_math_aware_asr_repair_keeps_invalid_reading_when_no_candidate_is_valid():
+    db.reset()
+    sid = c.post("/api/sessions", json={"problem_id": "p1"}).json()["session"]["id"]
+    say(sid, "subtract four from both sides")
+    response = c.post(f"/api/sessions/{sid}/utterance", json={
+        "text": "x equals six",
+        "alternatives": ["x equals six", "x equals eight"],
+    }).json()
+    pending = response["pending"]
+    assert pending["expression_display"] == "x = 6"
+    assert "selection_reason" not in pending["parse"]
 
 def test_consecutive_invalid_attempts_route_to_review_and_weekly_digest():
     db.reset()

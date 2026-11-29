@@ -5,6 +5,7 @@ const backendEnv = {
   TEACHER_PIN: "playwright-test-pin",
   REPORT_SIGNING_SECRET: "playwright-test-signing-key",
   API_RATE_LIMIT: "10000",
+  DATASET_RECORDING_ENABLED: "false",
 };
 
 export default defineConfig({

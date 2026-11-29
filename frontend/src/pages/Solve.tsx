@@ -59,6 +59,11 @@ function ConfirmCard({ p, onYes, onNo, onDigit, busy }: {
       <hr className="my-5 border-line" />
       <p className="eyebrow">{t("iUnderstood", ui)}</p>
       <Equation className="mt-1" label={spokenForReader(p.expression_display ?? "")}>{p.expression_display}</Equation>
+      {parse?.selection_reason === "valid_next_step" && (
+        <p className="mt-3 rounded-lg bg-verified-soft px-3 py-2 text-sm" role="note">
+          I compared the speech alternatives with your previous equation and selected the reading that makes a valid next step. Please check that it matches what you said.
+        </p>
+      )}
       {warn && (
         <p className="mt-4 flex gap-2 rounded-lg bg-amber-soft px-3 py-2 text-sm" role="note">
           <Icon n="alert" size={18} /> <span>{t("checkWords", ui)}

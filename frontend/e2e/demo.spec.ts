@@ -51,6 +51,34 @@ test("accepts a saved audio recording when live microphone input is unavailable"
   await expect(page.getByRole("math", { name: "2x plus 4 equals 10" })).toBeVisible();
 });
 
+test("discloses a math-valid ASR alternative before confirmation", async ({ page }) => {
+  const created = await page.request.post("/api/sessions", { data: { problem_id: "p1" } });
+  const sessionId = (await created.json()).session.id as string;
+  const operation = await page.request.post(`/api/sessions/${sessionId}/utterance`, {
+    data: { text: "subtract four from both sides" },
+  });
+  expect(operation.ok()).toBeTruthy();
+  await page.request.post(`/api/sessions/${sessionId}/confirm`, {
+    data: { decision: "yes" },
+  });
+  const repair = await page.request.post(`/api/sessions/${sessionId}/utterance`, {
+    data: { text: "x equals six", alternatives: ["x equals six", "x equals three"] },
+  });
+  expect(repair.ok()).toBeTruthy();
+
+  await page.goto(`/#/solve/${sessionId}`);
+  await expect(page.getByText(/selected the reading that makes a valid next step/)).toBeVisible();
+  await expect(page.getByText(/x equals six/).first()).toBeVisible();
+  await expect(page.getByRole("math", { name: /x equals 3/ })).toBeVisible();
+});
+
+test("keeps dataset recording disabled by default", async ({ page }) => {
+  await page.goto("/#/dataset");
+  await expect(page.getByRole("heading", { name: "Speech dataset recorder" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recording is off" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Record prompt" })).toHaveCount(0);
+});
+
 test("replays offline mutations once, retaining the item after a mid-queue failure", async ({ page }) => {
   const created = await page.request.post("/api/sessions", { data: { problem_id: "p1" } });
   const sessionId = (await created.json()).session.id as string;

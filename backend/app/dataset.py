@@ -27,6 +27,13 @@ def prompts(language: str) -> list[dict[str, str]]:
     ]
 
 
+def recording_enabled() -> bool:
+    value = os.getenv("DATASET_RECORDING_ENABLED", "false").strip().lower()
+    if value not in {"1", "0", "true", "false", "yes", "no", "on", "off"}:
+        raise RuntimeError("DATASET_RECORDING_ENABLED must be a boolean value")
+    return value in {"1", "true", "yes", "on"}
+
+
 def storage_dir() -> Path:
     return Path(os.getenv("DATASET_AUDIO_DIR", "./data/dataset-recordings")).resolve()
 

@@ -62,6 +62,15 @@ def test_hypothesis_scoring_flags_digit_ambiguity():
     assert choices == ["14", "40"]
     assert hypotheses == ["x equals fourteen", "x equals forty"]
 
+def test_hypothesis_scoring_can_prefer_a_valid_next_step():
+    selected, choices, hypotheses = choose_hypothesis(
+        ["x equals six", "x equals three"],
+        has_previous=True,
+        is_valid_next_step=lambda parsed: parsed.expression_sym == "x = 3",
+    )
+    assert selected == "x equals three"
+    assert choices is None and hypotheses is None
+
 def test_gibberish():
     assert parse_utterance("hello how are you").kind == "unknown"
 

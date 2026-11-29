@@ -216,6 +216,11 @@ def dataset_prompts(language: Lang):
     return dataset.prompts(language)
 
 
+@app.get("/api/dataset/status")
+def dataset_status():
+    return {"enabled": dataset.recording_enabled(), "retention_days": dataset.RETENTION_DAYS}
+
+
 @app.post("/api/dataset/recordings", status_code=201)
 async def upload_dataset_recording(
     file: UploadFile = File(...),
@@ -225,6 +230,8 @@ async def upload_dataset_recording(
     condition: Literal["quiet", "noisy"] = Form(...),
     consent_confirmed: bool = Form(False),
 ):
+    if not dataset.recording_enabled():
+        raise HTTPException(403, "speech dataset recording is disabled; enable DATASET_RECORDING_ENABLED to collect audio")
     if not consent_confirmed:
         raise HTTPException(422, "explicit participant or parent/guardian consent is required")
     if not re.fullmatch(r"speaker-[0-9]{2,4}", speaker_id):

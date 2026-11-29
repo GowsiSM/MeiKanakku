@@ -31,9 +31,10 @@ services:
       DATABASE_PATH: /data/ganit_vaani.db
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
       ASR_ENGINE: ${ASR_ENGINE:-mock}
-      TEACHER_PIN: ${TEACHER_PIN:?Set a strong TEACHER_PIN in .env}
+      TEACHER_PIN: ${TEACHER_PIN:-}
       API_RATE_LIMIT: ${API_RATE_LIMIT:-600}
       DATASET_AUDIO_DIR: /data/dataset-recordings
+      DATASET_RECORDING_ENABLED: ${DATASET_RECORDING_ENABLED:-false}
     volumes:
       - gv-data:/data
       - hf-cache:/home/gv/.cache # Model downloads persist here when WITH_ASR=1

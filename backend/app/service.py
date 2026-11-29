@@ -10,8 +10,8 @@ from typing import Any
 
 from . import db, feedback as fb
 from .lexicon import PRACTICE_PROBLEMS
-from .parser import choose_hypothesis, parse_confirmation, parse_utterance
-from .verifier import MathParseError, apply_operation, check_step, parse_equation
+from .parser import ParseResult, choose_hypothesis, parse_confirmation, parse_utterance
+from .verifier import MathParseError, apply_operation, check_step, equivalent, parse_equation
 
 
 class WorkflowError(Exception):
@@ -161,6 +161,30 @@ def _prev_chain_sym(sid: str) -> str | None:
     return c[-1]["expr_sym"] if c else None
 
 
+def _is_valid_next_hypothesis(
+    result: ParseResult, previous: str | None, earlier: list[str], problem: str | None,
+) -> bool:
+    if previous is None:
+        return False
+    try:
+        if result.kind == "equation":
+            expression = result.expression_sym
+        elif result.kind == "operation" and result.operation:
+            expression, _ = apply_operation(previous, result.operation["op"], result.operation["operand_sym"])
+        elif result.kind == "claimed_step" and result.operation and result.expression_sym:
+            expected, _ = apply_operation(previous, result.operation["op"], result.operation["operand_sym"])
+            if not equivalent(expected, result.expression_sym)[0]:
+                return False
+            expression = result.expression_sym
+        else:
+            return False
+        if not expression:
+            return False
+        return check_step(previous, expression, earlier, problem)["status"] == "verified"
+    except MathParseError:
+        return False
+
+
 def submit_utterance(sid: str, text: str, language: str | None, engine: str | None,
                      confidence: float | None, source: str = "speech",
                      alternatives: list[str] | None = None) -> dict:
@@ -180,15 +204,29 @@ def submit_utterance(sid: str, text: str, language: str | None, engine: str | No
         correction = text
     prev = _prev_chain_sym(sid)
     hypotheses = [text, *(alternatives or [])]
+    raw_text = text
     digit_choices = None
     digit_hypotheses = None
+    repair_applied = False
     if alternatives:
-        text, digit_choices, digit_hypotheses = choose_hypothesis(hypotheses, has_previous=prev is not None)
+        current_chain = chain(sid)
+        problem = current_chain[0]["expr_sym"] if current_chain else None
+        is_valid_next = lambda parsed: _is_valid_next_hypothesis(
+            parsed, prev, [row["expr_sym"] for row in current_chain[:-1]], problem,
+        )
+        text, digit_choices, digit_hypotheses = choose_hypothesis(
+            hypotheses, has_previous=prev is not None,
+            is_valid_next_step=is_valid_next if prev is not None else None,
+        )
+        repair_applied = text != raw_text and is_valid_next(parse_utterance(text))
+    recorded_text = raw_text if alternatives else text
     res = parse_utterance(text)
     d = res.to_dict()
     if alternatives:
         d["asr_hypotheses"] = hypotheses[:5]
         d["selected_hypothesis"] = text
+    if repair_applied:
+        d["selection_reason"] = "valid_next_step"
     if digit_choices:
         d["digit_confirmation"] = {"choices": digit_choices, "hypotheses": digit_hypotheses}
         d["needs_attention"] = True
@@ -200,7 +238,7 @@ def submit_utterance(sid: str, text: str, language: str | None, engine: str | No
         say_text = fb.say("readback_eq", lang, expr=fb.spoken_expr(disp, lang))
     elif res.kind == "claimed_step":
         if prev is None:
-            return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("need_equation", lang), replaces=replaces, correction=correction)
+            return _no_interpretation(sid, recorded_text, lang, engine, confidence, d, raw_say=fb.say("need_equation", lang), replaces=replaces, correction=correction)
         kind = "rewrite"
         sym, disp = res.expression_sym, res.expression_display
         op_json = json.dumps(res.operation)
@@ -208,19 +246,19 @@ def submit_utterance(sid: str, text: str, language: str | None, engine: str | No
     elif res.kind == "operation":
         if prev is None:
             raise_msg = fb.say("need_equation", lang)
-            return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=raw_unknown(lang, raise_msg), replaces=replaces, correction=correction)
+            return _no_interpretation(sid, recorded_text, lang, engine, confidence, d, raw_say=raw_unknown(lang, raise_msg), replaces=replaces, correction=correction)
         try:
             sym, disp = apply_operation(prev, res.operation["op"], res.operation["operand_sym"])
         except MathParseError:
-            return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("unrecognised", lang), replaces=replaces, correction=correction)
+            return _no_interpretation(sid, recorded_text, lang, engine, confidence, d, raw_say=fb.say("unrecognised", lang), replaces=replaces, correction=correction)
         kind = "operation"
         op_json = json.dumps(res.operation)
         say_text = fb.say("readback_op", lang, op=fb.op_name(res.operation["op"], lang),
                           n=res.operation["operand_display"], expr=fb.spoken_expr(disp, lang))
     elif res.kind == "expression":
-        return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("need_equation", lang), replaces=replaces, correction=correction)
+        return _no_interpretation(sid, recorded_text, lang, engine, confidence, d, raw_say=fb.say("need_equation", lang), replaces=replaces, correction=correction)
     else:
-        return _no_interpretation(sid, text, lang, engine, confidence, d, raw_say=fb.say("unrecognised", lang), replaces=replaces, correction=correction)
+        return _no_interpretation(sid, recorded_text, lang, engine, confidence, d, raw_say=fb.say("unrecognised", lang), replaces=replaces, correction=correction)
 
     asr_low = confidence is not None and confidence < 0.6
     if asr_low and not res.notes:
@@ -230,7 +268,7 @@ def submit_utterance(sid: str, text: str, language: str | None, engine: str | No
         """INSERT INTO steps(session_id,idx,kind,state,source,raw_transcript,correction_transcript,asr_engine,
            asr_confidence,language,expr_sym,expr_display,operation_json,parse_json,replaces_id,created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (sid, None, kind, "pending", source, text, correction, engine, confidence, lang, sym, disp,
+        (sid, None, kind, "pending", source, recorded_text, correction, engine, confidence, lang, sym, disp,
          op_json, json.dumps(d), replaces, now()))
     db.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now(), sid))
     st = session_state(sid)

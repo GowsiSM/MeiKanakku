@@ -21,6 +21,8 @@ The generated corpus contains 106 typed fixtures per language. Its current 100% 
 
 ## Recorded-audio evaluation (not yet run)
 
+Dataset recording is disabled by default. Set `DATASET_RECORDING_ENABLED=true` only for an explicitly consented collection. The UI notice is not a legal review; confirm applicable child-data requirements before collecting any participant audio.
+
 The `/dataset` page collects prompted clips with language, pseudonymous speaker ID, consent confirmation and participant-selected quiet/noisy condition. Teachers can export a ZIP containing labels and audio. Audio is stored on the app server for up to 30 days, then deleted with linked metadata. Obtain explicit participant or parent/guardian consent before collection; do not upload identifiable or non-consented voices.
 
 After recordings are available:
@@ -32,6 +34,8 @@ After recordings are available:
 5. Review the corpus and output for consent, duplicate speakers, transcription quality, and utterance diversity. The benchmark runner has not yet been validated against real recordings.
 
 Do not publish synthetic fixture scores as measured audio accuracy. Keep any published results per-language and distinguish measured audio, typed-only fixtures, and untested claims.
+
+The browser ASR path requests up to three Web Speech API alternatives when a target browser provides them. For an existing equation, the app may prefer a parseable alternative only when it is a mathematically verified next step; the confirmation card discloses this selection. The server ASR path currently supplies one transcript, so it does not receive this candidate-repair behavior.
 
 ## Manual UI and deployment tests
 

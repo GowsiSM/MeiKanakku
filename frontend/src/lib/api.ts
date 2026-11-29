@@ -130,6 +130,7 @@ const sessionMutation = async <T>(path: string, body?: unknown): Promise<T> => {
 
 export const api = {
   problems: () => req<Problem[]>("/api/problems"),
+  datasetStatus: () => req<{ enabled: boolean; retention_days: number }>("/api/dataset/status"),
   datasetPrompts: (language: Lang) => req<DatasetPrompt[]>(`/api/dataset/prompts/${language}`),
   uploadDatasetRecording: (
     prompt: DatasetPrompt, speakerId: string, condition: "quiet" | "noisy", blob: Blob,

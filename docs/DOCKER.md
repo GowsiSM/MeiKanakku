@@ -66,7 +66,8 @@ Defined in [frontend/Dockerfile](../frontend/Dockerfile) with Nginx configuratio
   - `gv-data` mounted at `/data` (stores `ganit_vaani.db`)
   - `hf-cache` mounted at `/home/gv/.cache` (persists downloaded Whisper / IndicConformer weights when `WITH_ASR=1`)
 - **Log rotation:** `json-file` driver capped at `10m` per file with `max-file: 3`.
-- **Optional `.env`:** `env_file` uses `required: false`, so `docker compose up` works even before copying `.env.example` to `.env`.
+- **Optional `.env`:** `env_file` uses `required: false`, and an unset `TEACHER_PIN` leaves teacher APIs disabled, so `docker compose up` works without secret keys or a copied `.env` file.
+- **Dataset recording:** `DATASET_RECORDING_ENABLED` defaults to `false`; set it explicitly to `true` only after consent and applicable data-governance requirements are addressed.
 
 ---
 
@@ -75,7 +76,7 @@ Defined in [frontend/Dockerfile](../frontend/Dockerfile) with Nginx configuratio
 ### Quick start (default browser / mock ASR mode)
 
 ```bash
-cp .env.example .env          # optional; defaults work out of the box
+# Optional: copy .env.example to configure a teacher PIN or other overrides.
 docker compose up --build     # foreground (or: make docker)
 docker compose up -d --build  # detached   (or: make docker-up)
 ```
@@ -136,6 +137,8 @@ All container-relevant variables in [.env.example](../.env.example):
 | `IMAGE_TAG` | `latest` | Tag applied to built `meikanakku-backend` and `meikanakku-frontend` images |
 | `WITH_ASR` | `0` | Set to `1` to install `ffmpeg`, `faster-whisper`, `torch`, `torchaudio`, `transformers`, `silero-vad` |
 | `TORCH_INDEX_URL` | `https://download.pytorch.org/whl/cpu` | Wheel index used for PyTorch when `WITH_ASR=1` |
+| `TEACHER_PIN` | empty | Optional shared PIN; teacher APIs remain disabled while empty |
+| `DATASET_RECORDING_ENABLED` | `false` | Explicitly opt in to child/participant audio collection |
 | `FRONTEND_PORT` | `8080` | Host port mapped to frontend container port `8080` |
 | `BACKEND_BIND` | `127.0.0.1` | Host interface for direct backend port mapping |
 | `BACKEND_PORT` | `8000` | Host port mapped to backend container port `8000` |

@@ -5,6 +5,7 @@
 - Start with `make demo`; it seeds three local teacher reports and opens the student app. The local demo uses a default teacher PIN of `2468` unless overridden. Never reuse demo credentials or secrets outside a local demo.
 - Confirm the backend, browser microphone permission, and configured ASR path. The saved-audio fallback still needs internet and server ASR.
 - Use a test account/name only. Do not record real children or non-consenting participants.
+- Prepare a backup screen recording of the same flow before presenting; do not invent or label a synthetic transcript as participant speech.
 
 ## Run of show
 
@@ -23,6 +24,8 @@ After the verified `2x = 6`, say “x equals six.” Confirm the read-back. Show
 **1:45–2:20 — Recovery**
 
 Say “x equals three,” confirm, and finish the session. Explain that the app checks each submitted result with SymPy rather than merely solving the equation for the student.
+
+If browser ASR provides competing alternatives during the recovery, use the displayed math-valid selection notice as the recovery moment, check the heard-versus-understood card, and confirm or correct it. Do not claim this will happen on every browser or utterance.
 
 **2:20–3:00 — Teacher evidence**
 
