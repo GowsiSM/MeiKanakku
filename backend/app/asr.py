@@ -10,6 +10,8 @@ returns the same AsrResult, and the raw text is stored immutably.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from typing import Protocol
@@ -87,6 +89,45 @@ class IndicConformerEngine:
         return AsrResult(str(text).strip(), self.name, None, code)
 
 
+_SARVAM_SUPPORTED_EXTS = {
+    ".wav", ".mp3", ".aac", ".aiff", ".ogg", ".opus", ".flac", ".mp4", ".m4a", ".amr", ".wma", ".webm",
+}
+
+
+class SarvamEngine:
+    """Tamil/Tanglish/Hindi/English ASR via Sarvam Saaras REST API."""
+    name = "sarvam"
+
+    def transcribe(self, path: str, language: str) -> AsrResult:
+        from . import sarvam
+
+        ext = os.path.splitext(path)[1].lower()
+        converted_path: str | None = None
+        target = path
+        if ext and ext not in _SARVAM_SUPPORTED_EXTS and shutil.which("ffmpeg"):
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                converted_path = tmp.name
+            try:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", path, "-ar", "16000", "-ac", "1", converted_path],
+                    check=True,
+                    capture_output=True,
+                )
+                target = converted_path
+            except Exception:
+                target = path
+        try:
+            return sarvam.transcribe(target, language)
+        except sarvam.SarvamUnavailable as exc:
+            raise AsrUnavailable(str(exc)) from exc
+        finally:
+            if converted_path:
+                try:
+                    os.unlink(converted_path)
+                except OSError:
+                    pass
+
+
 def get_engine(language: str) -> Engine:
     choice = os.getenv("ASR_ENGINE", "mock").lower()
     if choice == "mock":
@@ -97,6 +138,8 @@ def get_engine(language: str) -> Engine:
         return WhisperEngine() if language == "en" else IndicConformerEngine()
     if choice == "auto":  # English -> Whisper, Tamil/Tanglish/Hindi -> IndicConformer
         return WhisperEngine() if language == "en" else IndicConformerEngine()
+    if choice == "sarvam":
+        return SarvamEngine()
     raise AsrUnavailable(f"unknown ASR_ENGINE {choice!r}")
 
 

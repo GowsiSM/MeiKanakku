@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS steps (
   confirmed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_steps_session ON steps(session_id);
+CREATE TABLE IF NOT EXISTS feedback_audio_cache (
+  text TEXT NOT NULL,
+  language TEXT NOT NULL,
+  translated_text TEXT NOT NULL,
+  audio_base64 TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (text, language)
+);
 """
 
 

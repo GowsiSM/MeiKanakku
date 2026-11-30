@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 from collections import Counter
 from typing import Literal
@@ -10,7 +11,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import asr, db, report, service
+from . import asr, db, report, sarvam, service
 from .lexicon import PRACTICE_PROBLEMS
 from .parser import parse_utterance
 
@@ -59,6 +60,71 @@ class ParseIn(BaseModel):
     text: str = Field(max_length=500)
 
 
+class FeedbackAudioIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    language: Lang = "en"
+
+
+def _feedback_cache_lang(language: str) -> str:
+    return "ta" if language in ("ta", "ta-en") else language
+
+
+def get_or_create_feedback_audio(text: str, language: Lang) -> dict:
+    """Translate (unless en) and synthesize feedback audio, caching in SQLite by (text, language)."""
+    cache_lang = _feedback_cache_lang(language)
+    cached = db.one(
+        "SELECT translated_text, audio_base64, mime FROM feedback_audio_cache WHERE text=? AND language=?",
+        (text, cache_lang),
+    )
+    if cached:
+        return {
+            "translated_text": cached["translated_text"],
+            "audio_base64": cached["audio_base64"],
+            "mime": cached["mime"],
+            "cached": True,
+            "reason": None,
+        }
+
+    translated = text
+    if language != "en":
+        try:
+            translated = sarvam.translate(text, language)
+        except sarvam.SarvamUnavailable as exc:
+            return {
+                "translated_text": text,
+                "audio_base64": None,
+                "mime": None,
+                "cached": False,
+                "reason": exc.reason,
+            }
+
+    try:
+        audio_bytes = sarvam.tts(translated, language)
+    except sarvam.SarvamUnavailable as exc:
+        return {
+            "translated_text": translated,
+            "audio_base64": None,
+            "mime": None,
+            "cached": False,
+            "reason": exc.reason,
+        }
+
+    audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+    mime = "audio/wav"
+    db.execute(
+        "INSERT OR REPLACE INTO feedback_audio_cache(text, language, translated_text, audio_base64, mime, created_at) "
+        "VALUES (?,?,?,?,?,?)",
+        (text, cache_lang, translated, audio_b64, mime, service.now()),
+    )
+    return {
+        "translated_text": translated,
+        "audio_base64": audio_b64,
+        "mime": mime,
+        "cached": False,
+        "reason": None,
+    }
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "asr_engine": os.getenv("ASR_ENGINE", "mock")}
@@ -73,6 +139,12 @@ def problems():
 def parse(body: ParseIn):
     """Stateless parser preview, useful for tests and the ASR evaluation harness."""
     return parse_utterance(body.text).to_dict()
+
+
+@app.post("/api/feedback-audio")
+def feedback_audio(body: FeedbackAudioIn):
+    """Translate feedback text and synthesize spoken audio via Sarvam, degrading gracefully on failure."""
+    return get_or_create_feedback_audio(body.text, body.language)
 
 
 @app.post("/api/sessions")
