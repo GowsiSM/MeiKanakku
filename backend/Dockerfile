@@ -47,7 +47,7 @@ COPY app ./app
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     HOME=/home/gv \
-    DATABASE_PATH=/data/ganit_vaani.db \
+    DATABASE_PATH=/data/mei_kanakku.db \
     ASR_ENGINE=mock
 
 RUN python -m compileall -q /srv/app && \

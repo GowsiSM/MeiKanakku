@@ -63,7 +63,7 @@ Defined in [frontend/Dockerfile](../frontend/Dockerfile) with Nginx configuratio
 - **Network isolation:** Both services join the dedicated `meikanakku` bridge network. Only `frontend` (`8080`) is published on all interfaces by default; `backend` (`8000`) binds to `127.0.0.1` for local Swagger/API inspection.
 - **Hardening on every container:** `init: true`, `read_only: true`, `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]`, `restart: unless-stopped`, and bounded `tmpfs` mounts for `/tmp`.
 - **Persistent storage:**
-  - `gv-data` mounted at `/data` (stores `ganit_vaani.db`)
+  - `gv-data` mounted at `/data` (stores `mei_kanakku.db`)
   - `hf-cache` mounted at `/home/gv/.cache` (persists downloaded Whisper / IndicConformer weights when `WITH_ASR=1`)
 - **Log rotation:** `json-file` driver capped at `10m` per file with `max-file: 3`.
 - **Optional `.env`:** `env_file` uses `required: false`, so `docker compose up` works even before copying `.env.example` to `.env`.
@@ -118,8 +118,8 @@ docker build -t meikanakku-frontend:latest ./frontend
 
 ```bash
 # Back up the database from the gv-data volume
-docker compose exec backend cp /data/ganit_vaani.db /tmp/backup.db
-docker compose cp backend:/tmp/backup.db ./ganit_vaani.backup.db
+docker compose exec backend cp /data/mei_kanakku.db /tmp/backup.db
+docker compose cp backend:/tmp/backup.db ./mei_kanakku.backup.db
 
 # Stop and wipe persistent volumes (destructive)
 docker compose down -v
@@ -140,8 +140,8 @@ All container-relevant variables in [.env.example](../.env.example):
 | `BACKEND_BIND` | `127.0.0.1` | Host interface for direct backend port mapping |
 | `BACKEND_PORT` | `8000` | Host port mapped to backend container port `8000` |
 | `VITE_API_BASE` | `""` | Optional build-time API origin override for frontend |
-| `DATABASE_PATH` | `/data/ganit_vaani.db` | SQLite path inside the backend container |
+| `DATABASE_PATH` | `/data/mei_kanakku.db` | SQLite path inside the backend container |
 | `CORS_ORIGINS` | `http://localhost:8080,http://localhost:5173` | Allowed browser origins for direct API access |
 | `TEACHER_PIN` | `2468` | Teacher workspace PIN (set `TEACHER_PIN=` empty to disable) |
 | `REPORT_SIGNING_SECRET` | `""` | Optional HMAC-SHA256 secret for signed reports |
-| `ASR_ENGINE` | `mock` | Server ASR adapter (`mock`, `whisper`, `indic`, `auto`) |
+| `ASR_ENGINE` | `mock` | Server ASR adapter (`mock`, `whisper`, `indic`, `auto`, `sarvam`) |

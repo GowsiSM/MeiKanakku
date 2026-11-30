@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_steps_session ON steps(session_id);
 def conn() -> sqlite3.Connection:
     global _conn
     if _conn is None:
-        path = os.getenv("DATABASE_PATH", "./data/ganit_vaani.db")
+        path = os.getenv("DATABASE_PATH", "./data/mei_kanakku.db")
         if path != ":memory:":
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         _conn = sqlite3.connect(path, check_same_thread=False)
