@@ -8,7 +8,6 @@ A voice-first mathematical reasoning verifier for Indian classrooms. Students sp
 - Design system: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Demo script (2 min): [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md)
-- Pitch outline (5 slides): [docs/PITCH.md](docs/PITCH.md)
 - Docker & Compose: [docs/DOCKER.md](docs/DOCKER.md)
 - Accessibility: [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
 - Testing plan: [docs/TESTING_PLAN.md](docs/TESTING_PLAN.md)
@@ -20,7 +19,7 @@ A voice-first mathematical reasoning verifier for Indian classrooms. Students sp
 backend/    FastAPI, parser, SymPy verifier, SQLite, Sarvam client, ASR adapters, tests
 frontend/   React + TypeScript + Tailwind (Vite) + Playwright e2e
 scripts/    prewarm_sarvam.py (pre-caches demo audio in SQLite)
-docs/       design, architecture, demo script, pitch, accessibility, testing
+docs/       design, architecture, demo script, accessibility, testing
 docker-compose.yml  .env.example  Makefile
 ```
 
