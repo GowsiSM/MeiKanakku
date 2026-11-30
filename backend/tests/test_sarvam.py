@@ -1,7 +1,6 @@
 import base64
 import json
 import os
-from pathlib import Path
 
 os.environ["DATABASE_PATH"] = ":memory:"
 
@@ -157,6 +156,7 @@ def test_asr_engine_registration(monkeypatch, tmp_path):
 
 
 def test_feedback_audio_endpoint_cache_and_fallback(monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", ":memory:")
     db.reset()
     client = TestClient(app)
 

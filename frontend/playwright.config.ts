@@ -7,13 +7,8 @@ const backendCmd = fs.existsSync(venvUvicorn)
   ? `${venvUvicorn} app.main:app --port 8000`
   : "python3 -m uvicorn app.main:app --port 8000";
 
-const cachedChrome = "/home/cypher/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome";
 const systemChrome = "/usr/bin/google-chrome";
-const executablePath = fs.existsSync(systemChrome)
-  ? systemChrome
-  : fs.existsSync(cachedChrome)
-    ? cachedChrome
-    : undefined;
+const executablePath = fs.existsSync(systemChrome) ? systemChrome : undefined;
 
 export default defineConfig({
   testDir: "./e2e",
