@@ -3,10 +3,23 @@ import type { Lang } from "./types";
 import { uiLangOf, type UiLang } from "./i18n";
 
 export interface Settings {
-  language: Lang; studentName: string; speak: boolean; contrast: "normal" | "high";
-  textScale: number; asrMode: "browser" | "server";
+  language: Lang;
+  feedbackLanguage: Lang | "auto";
+  studentName: string;
+  speak: boolean;
+  contrast: "normal" | "high";
+  textScale: number;
+  asrMode: "browser" | "server";
 }
-const DEFAULTS: Settings = { language: "ta-en", studentName: "", speak: true, contrast: "normal", textScale: 1, asrMode: "browser" };
+const DEFAULTS: Settings = {
+  language: "ta-en",
+  feedbackLanguage: "auto",
+  studentName: "",
+  speak: true,
+  contrast: "normal",
+  textScale: 1,
+  asrMode: "browser",
+};
 const KEY = "gv.settings.v1";
 
 function load(): Settings {

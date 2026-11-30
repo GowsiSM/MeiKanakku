@@ -18,6 +18,7 @@ const P: Record<string, string> = {
   print: "M7 9V3h10v6M7 17H4v-6h16v6h-3M7 14h10v7H7z",
   chevron: "m9 6 6 6-6 6",
   panel: "M4 5h16v14H4zM9 5v14",
+  speaker: "M11 5 6 9H2v6h4l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7m2.8-9.8a9 9 0 0 1 0 12.6",
 };
 export function Icon({ n, size = 22, className = "" }: { n: keyof typeof P; size?: number; className?: string }) {
   return (

@@ -13,6 +13,8 @@ node_modules/
 dist/
 build/
 .vite/
+test-results/
+playwright-report/
 
 # Environment & Secrets
 .env

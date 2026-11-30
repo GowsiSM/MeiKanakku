@@ -27,6 +27,16 @@ export function SettingsPage() {
           <span className="font-semibold">{t("speakFeedback", ui)}</span>
           <input type="checkbox" role="switch" className="h-6 w-6 accent-[rgb(23,78,59)]" checked={s.speak} onChange={(e) => set({ speak: e.target.checked })} />
         </label>
+        <div>
+          <label htmlFor="fb-lang" className="mb-1 block text-sm font-semibold">{t("feedbackLanguage", ui)}</label>
+          <select id="fb-lang" className="input" value={s.feedbackLanguage}
+            onChange={(e) => set({ feedbackLanguage: e.target.value as Lang | "auto" })}>
+            <option value="auto">{t("followSpeechLang", ui)}</option>
+            {(Object.keys(LANG_LABEL) as Lang[]).map((l) => (
+              <option key={l} value={l}>{LANG_LABEL[l]}</option>
+            ))}
+          </select>
+        </div>
         <label className="flex min-h-[48px] items-center justify-between gap-4">
           <span className="font-semibold">{t("highContrast", ui)}</span>
           <input type="checkbox" role="switch" className="h-6 w-6 accent-[rgb(23,78,59)]" checked={s.contrast === "high"} onChange={(e) => set({ contrast: e.target.checked ? "high" : "normal" })} />

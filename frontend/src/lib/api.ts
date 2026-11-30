@@ -1,4 +1,4 @@
-import type { HistoryItem, Insights, Lang, Problem, Report, SessionState, Submission } from "./types";
+import type { FeedbackAudioResponse, HistoryItem, Insights, Lang, Problem, Report, SessionState, Submission } from "./types";
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 let teacherPin = "";
@@ -34,6 +34,8 @@ export const api = {
     return req<{ text: string; engine: string; confidence: number | null }>("/api/transcribe", { method: "POST", body: f });
   },
   confirm: (id: string, p: { decision?: "yes" | "no"; spoken?: string }) => post<SessionState>(`/api/sessions/${id}/confirm`, p),
+  feedbackAudio: (text: string, language: Lang) =>
+    post<FeedbackAudioResponse>("/api/feedback-audio", { text, language }),
   undo: (id: string) => post<SessionState>(`/api/sessions/${id}/undo`),
   submit: (id: string) => post<SessionState>(`/api/sessions/${id}/submit`),
   report: (id: string) => req<Report>(`/api/sessions/${id}/report`),

@@ -4,7 +4,7 @@ export type UiLang = "en" | "ta" | "hi";
 export const uiLangOf = (l: Lang): UiLang => (l === "ta" ? "ta" : l === "hi" ? "hi" : "en");
 
 /** Interface strings. Tanglish ("ta-en") uses the English interface by design:
- *  the student speaks code-mixed, and spoken feedback is English so TTS can pronounce it. */
+ *  the student speaks code-mixed, and spoken feedback is translated/voiced in Tamil via Sarvam. */
 const S = {
   appName: { en: "மெய்க்கணக்கு · MeiKanakku", ta: "மெய்க்கணக்கு · MeiKanakku", hi: "மெய்க்கணக்கு · MeiKanakku" },
   tagline: { en: "Speak your thinking.", ta: "உங்கள் சிந்தனையைப் பேசுங்கள்.", hi: "अपनी सोच बोलिए." },
@@ -58,12 +58,15 @@ const S = {
   confirmedTranscript: { en: "Confirmed transcript", ta: "உறுதிசெய்த எழுத்துப்படி", hi: "पुष्ट ट्रांसक्रिप्ट" },
   interpreted: { en: "Interpreted expression", ta: "புரிந்த கணிதம்", hi: "समझा गया गणित" },
   settingsTitle: { en: "Settings & accessibility", ta: "அமைப்புகள் & அணுகல்தன்மை", hi: "सेटिंग्स और सुगम्यता" },
-  speakFeedback: { en: "Speak feedback aloud", ta: "பதிலை உரக்கச் சொல்", hi: "जवाब बोलकर सुनाएँ" },
+  speakFeedback: { en: "Spoken feedback", ta: "பதிலை உரக்கச் சொல்", hi: "बोलकर जवाब सुनाएँ" },
+  feedbackLanguage: { en: "Feedback language", ta: "பதில் மொழி", hi: "प्रतिक्रिया भाषा" },
+  followSpeechLang: { en: "Follow speech language", ta: "பேச்சு மொழியைப் பின்பற்று", hi: "बोलने की भाषा के अनुसार" },
+  playExplanation: { en: "Play explanation", ta: "விளக்கத்தைக் கேள்", hi: "व्याख्या सुनें" },
   highContrast: { en: "High contrast", ta: "அதிக மாறுபாடு", hi: "उच्च कंट्रास्ट" },
   textSize: { en: "Text and equation size", ta: "எழுத்து & சமன்பாடு அளவு", hi: "अक्षर और समीकरण का आकार" },
   asrMode: { en: "Speech recognition", ta: "பேச்சு அறிதல்", hi: "वाक् पहचान" },
   asrBrowser: { en: "Browser (fast, needs internet)", ta: "உலாவி (வேகமானது, இணையம் தேவை)", hi: "ब्राउज़र (तेज़, इंटरनेट चाहिए)" },
-  asrServer: { en: "Server models (IndicConformer / Whisper)", ta: "சர்வர் மாடல்கள்", hi: "सर्वर मॉडल" },
+  asrServer: { en: "Server models (Sarvam / IndicConformer / Whisper)", ta: "சர்வர் மாடல்கள் (Sarvam / IndicConformer / Whisper)", hi: "सर्वर मॉडल (Sarvam / IndicConformer / Whisper)" },
   noSpeechApi: { en: "Speech recognition is not available in this browser. Type instead, or switch to server recognition in settings.", ta: "இந்த உலாவியில் பேச்சு அறிதல் இல்லை. தட்டச்சு செய்யுங்கள்.", hi: "इस ब्राउज़र में वाक् पहचान नहीं है. टाइप करें." },
   micDenied: { en: "Microphone permission was denied.", ta: "மைக் அனுமதி மறுக்கப்பட்டது.", hi: "माइक की अनुमति नहीं मिली." },
   tryExample: { en: "Say it like this", ta: "இப்படிச் சொல்லுங்கள்", hi: "ऐसे बोलिए" },

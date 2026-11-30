@@ -8,7 +8,17 @@ import { api } from "../lib/api";
 import { useSettings } from "../lib/settings";
 import { t } from "../lib/i18n";
 import { speak, stopSpeaking, useVoice, type Captured } from "../lib/speech";
-import type { Problem, SessionState, Step } from "../lib/types";
+import type { Lang, Problem, SessionState, Step } from "../lib/types";
+
+interface FeedbackBanner {
+  kind: "ok" | "bad" | "warn";
+  text: string;
+  expr?: string;
+  translatedText?: string;
+  translatedLang?: Lang;
+  audioSrc?: string;
+  autoplayBlocked?: boolean;
+}
 
 /* ---------- problem picker (step before a session exists) ---------- */
 function Picker() {
@@ -93,24 +103,76 @@ function Workspace({ id }: { id: string }) {
   const [st, setSt] = useState<SessionState | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [fb, setFb] = useState<{ kind: "ok" | "bad" | "warn"; text: string; expr?: string } | null>(null);
+  const [fb, setFb] = useState<FeedbackBanner | null>(null);
   const stRef = useRef<SessionState | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioReqRef = useRef(0);
   stRef.current = st;
 
-  const apply = useCallback((n: SessionState, opts: { quiet?: boolean } = {}) => {
-    setSt(n);
-    if (n.say) {
-      announce(n.say, n.last_result?.status === "invalid");
-      if (!opts.quiet) speak(n.say, n.session.language, s.speak);
+  const stopAudio = useCallback(() => {
+    stopSpeaking();
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
     }
+  }, []);
+
+  const apply = useCallback((n: SessionState, opts: { quiet?: boolean } = {}) => {
+    const reqId = ++audioReqRef.current;
+    stopAudio();
+    setSt(n);
     const lr = n.last_result;
     if (lr) {
       const last = n.steps[n.steps.length - 1];
-      setFb(lr.status === "verified" ? { kind: "ok", text: n.say ?? "" }
-        : { kind: lr.status === "invalid" ? "bad" : "warn", text: n.say ?? "", expr: last?.expression_display ?? undefined });
-    } else if (n.unrecognised || n.unclear_confirmation) setFb({ kind: "warn", text: n.say ?? "" });
-    else setFb(null);
-  }, [announce, s.speak]);
+      const base: FeedbackBanner = lr.status === "verified"
+        ? { kind: "ok", text: n.say ?? "" }
+        : { kind: lr.status === "invalid" ? "bad" : "warn", text: n.say ?? "", expr: last?.expression_display ?? undefined };
+      setFb(base);
+      if (n.say) announce(n.say, lr.status === "invalid");
+      if (!opts.quiet && n.say && s.speak) {
+        const targetLang: Lang = s.feedbackLanguage === "auto" ? n.session.language : s.feedbackLanguage;
+        api.feedbackAudio(n.say, targetLang).then((res) => {
+          if (audioReqRef.current !== reqId) return;
+          const audioSrc = res.audio_base64 ? `data:${res.mime || "audio/wav"};base64,${res.audio_base64}` : undefined;
+          setFb((prev) => prev ? {
+            ...prev,
+            translatedText: res.translated_text || undefined,
+            translatedLang: targetLang,
+            audioSrc,
+            autoplayBlocked: false,
+          } : prev);
+          if (res.translated_text && res.translated_text !== n.say) {
+            announce(res.translated_text, lr.status === "invalid");
+          }
+          if (!audioSrc) {
+            speak(res.translated_text || n.say || "", targetLang, s.speak);
+          }
+        }).catch(() => {
+          if (audioReqRef.current !== reqId) return;
+          speak(n.say || "", targetLang, s.speak);
+        });
+      }
+    } else {
+      if (n.say) {
+        announce(n.say, false);
+        if (!opts.quiet) speak(n.say, n.session.language, s.speak);
+      }
+      if (n.unrecognised || n.unclear_confirmation) setFb({ kind: "warn", text: n.say ?? "" });
+      else setFb(null);
+    }
+  }, [announce, s.feedbackLanguage, s.speak, stopAudio]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !fb?.audioSrc) return;
+    el.currentTime = 0;
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        setFb((prev) => (prev && prev.audioSrc === fb.audioSrc ? { ...prev, autoplayBlocked: true } : prev));
+      });
+    }
+  }, [fb?.audioSrc]);
 
   useEffect(() => {
     api.session(id).then((n) => {
@@ -118,7 +180,7 @@ function Workspace({ id }: { id: string }) {
       const say = n.phase === "awaiting_confirmation" ? n.pending?.expression_display : n.chain.at(-1)?.expression_display;
       if (say) announce(`${t("problem", ui)}: ${spokenForReader(say)}`);
     }).catch((e) => setErr(e.message));
-    return () => stopSpeaking();
+    return () => stopAudio();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -144,10 +206,10 @@ function Workspace({ id }: { id: string }) {
     }
     const cur = stRef.current;
     if (!cur) return;
-    stopSpeaking();
+    stopAudio();
     if (cur.phase === "awaiting_confirmation") return run(() => api.confirm(id, { spoken: text }));
     return run(() => api.utterance(id, text, { language: cur.session.language, engine: source === "typed" ? "typed" : s.asrMode === "server" ? "server" : "browser", confidence: conf, source }));
-  }, [id, run, s.asrMode]);
+  }, [id, run, s.asrMode, stopAudio]);
 
   const voice = useVoice(st?.session.language ?? s.language, s.asrMode, async (c: Captured) => {
     try {
@@ -165,7 +227,7 @@ function Workspace({ id }: { id: string }) {
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || e.metaKey || e.ctrlKey) return;
       const cur = stRef.current; if (!cur) return;
-      if (e.key === "Escape") { voice.cancel(); stopSpeaking(); }
+      if (e.key === "Escape") { voice.cancel(); stopAudio(); }
       else if (e.key === " " && el.tagName !== "BUTTON") { e.preventDefault(); voice.status === "listening" ? voice.stop() : !busy && voice.start(); }
       else if (cur.phase === "awaiting_confirmation" && !busy) {
         if (e.key.toLowerCase() === "y") run(() => api.confirm(id, { decision: "yes" }));
@@ -174,7 +236,7 @@ function Workspace({ id }: { id: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, id, run, voice]);
+  }, [busy, id, run, stopAudio, voice]);
 
   if (err && !st) return <p role="alert" className="mt-8 rounded-lg bg-error-soft p-4 text-error">{err}</p>;
   if (!st) return <p className="mt-8 text-muted" role="status">…</p>;
@@ -185,6 +247,7 @@ function Workspace({ id }: { id: string }) {
     : st.phase === "awaiting_problem" ? t("speakNewProblem", ui) : st.phase === "solved" ? t("stSolved", ui) : t("speakNext", ui);
   const example = st.phase === "awaiting_problem" ? "Two x plus four equals ten" : "Subtract four from both sides";
   const submitted = st.phase === "submitted";
+  const showTranslated = !!(fb?.translatedText && fb.translatedText !== fb.text);
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_var(--panel,320px)] xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -212,6 +275,32 @@ function Workspace({ id }: { id: string }) {
             </p>
             {fb.expr && fb.kind !== "ok" && <Equation className="mt-1 !text-2xl">{fb.expr}</Equation>}
             <p className="mt-1">{fb.text}</p>
+            {(showTranslated || fb.audioSrc) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line/60 pt-3" aria-live="polite">
+                {showTranslated && (
+                  <p className="flex items-start gap-2 text-base font-medium"
+                    lang={fb.translatedLang === "ta-en" ? "ta" : fb.translatedLang}>
+                    <Icon n="speaker" size={18} className="mt-1 shrink-0 text-forest" />
+                    <span>{fb.translatedText}</span>
+                  </p>
+                )}
+                {fb.audioSrc && (
+                  <div className="flex items-center gap-2">
+                    <button type="button" className="btn-quiet min-h-[44px] px-3 py-1.5 text-sm"
+                      onClick={() => {
+                        const el = audioRef.current;
+                        if (!el) return;
+                        el.currentTime = 0;
+                        el.play().catch(() => undefined);
+                        setFb((prev) => (prev ? { ...prev, autoplayBlocked: false } : prev));
+                      }}>
+                      <Icon n="speaker" size={18} /> {t("playExplanation", ui)}
+                    </button>
+                    <audio ref={audioRef} src={fb.audioSrc} aria-label={t("playExplanation", ui)} />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
         {err && <p role="alert" className="mt-3 rounded-lg bg-error-soft px-3 py-2 text-error">{err}</p>}

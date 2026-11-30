@@ -52,3 +52,10 @@ export interface HistoryItem {
   id: string; language: Lang; status: string; created_at: string; problem: string | null;
   solved: boolean; valid_steps: number; invalid_attempts: number;
 }
+export interface FeedbackAudioResponse {
+  translated_text: string;
+  audio_base64: string | null;
+  mime: string | null;
+  cached?: boolean;
+  reason?: string | null;
+}
